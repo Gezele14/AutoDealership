@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+tests/
+TestResults/
+.vs/
+*.user
+*.suo
+.env
+.env.*
+appsettings.Local.json

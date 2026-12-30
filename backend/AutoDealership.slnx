@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AutoDealership.Api/AutoDealership.Api.csproj" />
+    <Project Path="src/AutoDealership.Application/AutoDealership.Application.csproj" />
+    <Project Path="src/AutoDealership.Domain/AutoDealership.Domain.csproj" />
+    <Project Path="src/AutoDealership.Infrastructure/AutoDealership.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AutoDealership.IntegrationTests/AutoDealership.IntegrationTests.csproj" />
+    <Project Path="tests/AutoDealership.UnitTests/AutoDealership.UnitTests.csproj" />
+  </Folder>
+</Solution>
