@@ -1,290 +1,338 @@
-# Arquitectura Técnica — AutoDealership
+# Arquitectura Técnica del Sistema — AutoDealership
 
-## 1. Visión general de la arquitectura
+## 1. Estilo arquitectónico y stack tecnológico
 
-**AutoDealership** se diseña como un **Monolito Modular** con **Arquitectura por Capas** en el backend y **arquitectura modular basada en MVP (Model-View-Presenter)** en el frontend.
+**AutoDealership** adopta una arquitectura de **Monolito Modular por Capas** en el backend y una **SPA modular con patrón MVP idiomático** en el frontend. No se utilizan microservicios.
 
-### Stack tecnológico
-
-| Capa | Tecnología |
+| Dimensión | Tecnología aprobada |
 |---|---|
-| **Frontend (SPA)** | React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Recharts |
-| **Backend (Web API)** | C#, ASP.NET Core 10 Web API, Entity Framework Core, ASP.NET Core Identity, FluentValidation |
-| **Base de datos** | Microsoft SQL Server (modelo relacional normalizado hasta 3FN) |
-| **Almacenamiento de archivos** | Azure Blob Storage (Azurite como emulador local en desarrollo) |
+| **Frontend** | React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Recharts |
+| **Backend** | C#, ASP.NET Core 10 Web API, Entity Framework Core, ASP.NET Core Identity, FluentValidation |
+| **Persistencia** | Microsoft SQL Server (modelo relacional 3FN, fechas almacenadas en UTC) |
+| **Almacenamiento de imágenes** | Azure Blob Storage (Azurite en desarrollo local) |
 | **Pruebas** | xUnit (Backend), Vitest (Frontend), Playwright (E2E) |
+| **Entorno local** | Docker Compose (`sqlserver`, `azurite`, `backend`, `frontend`) |
 
 ---
 
-## 2. Diagrama de arquitectura general
+## 2. Diagrama 1 — Arquitectura general
 
 ```mermaid
 flowchart TB
-    subgraph Client["Cliente Web (Navegador)"]
-        subgraph Frontend["Frontend SPA (React + TypeScript + Vite)"]
-            Views["Views (Componentes React + Tailwind + shadcn/ui + Recharts)"]
-            Presenters["Presenters (Lógica de presentación y estado UI)"]
-            Models["Models / API Clients (DTOs + Servicios HTTP)"]
-            Views <--> Presenters
-            Presenters <--> Models
+    subgraph Browser["Navegador Web (localhost:5173)"]
+        subgraph SPA["Frontend SPA (React + TypeScript + Vite)"]
+            PubUI["Portal Público y Cliente (Views)"]
+            AdmUI["Panel Administrativo (Views + Recharts)"]
+            Pres["Presenters (Estado UI, validación y coordinación)"]
+            Mod["Models / API Clients (httpClient sin localStorage)"]
+            PubUI <--> Pres
+            AdmUI <--> Pres
+            Pres <--> Mod
         end
     end
 
-    subgraph Backend["Backend — Monolito Modular (ASP.NET Core 10 Web API)"]
-        API["Capa API (Controllers, Middlewares, Auth Policies, OpenAPI)"]
-        App["Capa Application (Casos de uso por módulo, DTOs, FluentValidation, Interfaces)"]
-        Domain["Capa Domain (Entidades, Value Objects, Enums, Reglas de dominio)"]
-        Infra["Capa Infrastructure (EF Core DbContext, Identity, Repositories, Blob Storage Service)"]
+    subgraph Backend["Backend — Monolito Modular (ASP.NET Core 10 — localhost:5000)"]
+        API["Capa API (Controllers, Middlewares, CORS, CSRF, Auth Policies, Health)"]
+        App["Capa Application (Servicios por módulo, DTOs, FluentValidation, Contratos)"]
+        Dom["Capa Domain (Entidades, Enums, Invariantes, Excepciones de dominio)"]
+        Infra["Capa Infrastructure (EF Core AppDbContext, Identity, Repositories, Blob Storage, Audit)"]
 
         API --> App
-        App --> Domain
+        App --> Dom
         Infra --> App
-        Infra --> Domain
-        API -.->|"Registro de DI"| Infra
+        Infra --> Dom
+        API -.->|"Composición DI"| Infra
     end
 
-    subgraph External["Servicios de Datos y Almacenamiento"]
-        SQL["Microsoft SQL Server (Datos relacionales 3FN + Metadatos de imágenes)"]
-        Blob["Azure Blob Storage (Imágenes binarias de vehículos)"]
+    subgraph Data["Servicios de Persistencia y Objetos"]
+        SQL["Microsoft SQL Server (Datos relacionales 3FN + Metadatos de imágenes + AuditLogs)"]
+        Blob["Azure Blob Storage / Azurite (Binarios de fotografías)"]
     end
 
-    Models <-->|"HTTPS / REST JSON (DTOs + JWT + Refresh Cookie)"| API
-    Infra <-->|"EF Core + Transacciones"| SQL
+    Mod <-->|"HTTPS/HTTP REST JSON (DTOs + JWT memoria + Cookies HttpOnly/CSRF)"| API
+    Infra <-->|"EF Core + EnableRetryOnFailure + Transacciones"| SQL
     Infra <-->|"Azure.Storage.Blobs SDK"| Blob
-    Views -.->|"Descarga directa de imágenes vía URL"| Blob
+    PubUI -.->|"Lectura directa de fotografías por URL pública"| Blob
+    AdmUI -.->|"Previsualización de fotografías por URL pública"| Blob
 ```
 
 ---
 
-## 3. Diseño del Backend: Monolito Modular por Capas
+## 3. Arquitectura del Backend (Monolito Modular por Capas)
 
-### 3.1 Responsabilidades por capa
+### 3.1 Diagrama 2 — Componentes del backend
 
-1. **`AutoDealership.Domain`** (sin dependencias externas):
-   - Entidades de dominio (`Customer`, `Employee`, `Brand`, `VehicleModel`, `VehicleUnit`, `VehicleImage`, `VehicleVisit`, `Quotation`, `Sale`, etc.).
-   - Enumeraciones de estado (`VehicleUnitStatus`, `QuotationStatus`, `SaleStatus`, `FuelType`, `TransmissionType`).
-   - Reglas de invariantes y transiciones de estado encapsuladas en las propias entidades (evitando modelos anémicos donde haya reglas críticas, como cambio de estado de vehículo o cotización).
-   - Excepciones de dominio e interfaces base.
+```mermaid
+flowchart TB
+    subgraph ApiLayer["AutoDealership.Api"]
+        MW1["GlobalExceptionMiddleware (RFC 7807)"]
+        MW2["CORS explícito (AllowCredentials)"]
+        MW3["CsrfProtectionMiddleware (Signed Double-Submit)"]
+        MW4["Authentication & Policy Authorization"]
+        CTRL["Controllers finos por módulo + /health/live + /health/ready"]
+        MW1 --> MW2 --> MW3 --> MW4 --> CTRL
+    end
 
-2. **`AutoDealership.Application`** (depende únicamente de `Domain`):
-   - Casos de uso / Servicios de aplicación organizados por módulo funcional (`Authentication`, `UsersAndRoles`, `Customers`, `Employees`, `VehicleCatalog`, `VehicleInventory`, `VehicleImages`, `VehicleVisits`, `Quotations`, `Sales`, `Analytics`, `Administration`).
-   - DTOs de entrada (Requests/Commands) y salida (Responses).
-   - Validadores de **FluentValidation** para cada contrato de entrada.
-   - Interfaces de infraestructura (`IUnitOfWork`, repositorios específicos donde aporten abstracción real, `IBlobStorageService`, `ITokenService`, `ICurrentUserService`, `IDateTimeProvider`).
+    subgraph AppLayer["AutoDealership.Application"]
+        VAL["FluentValidation Validators"]
+        SRV["Application Services por módulo"]
+        DTO["Request / Response DTOs"]
+        IFACE["Contratos: IUnitOfWork, IBlobStorageService, IAuditService, IDateTimeProvider, Repositories"]
+        VAL --> SRV
+        SRV --> DTO
+        SRV --> IFACE
+    end
 
-3. **`AutoDealership.Infrastructure`** (depende de `Application` y `Domain`):
-   - `AppDbContext` de Entity Framework Core + configuraciones Fluent API por entidad + migraciones.
-   - ASP.NET Core Identity (`ApplicationUser`, `ApplicationRole`, manejo de *claims* de permisos, persistencia de `RefreshToken`).
-   - Implementación de repositorios y `UnitOfWork` con soporte para transacciones explícitas.
-   - Implementación de `AzureBlobStorageService` usando `Azure.Storage.Blobs` (compatible con Azure en nube y Azurite en local).
+    subgraph DomainLayer["AutoDealership.Domain"]
+        ENT["Entidades de negocio y reglas invariantes"]
+        ENUM["Enums de estado (VehicleUnitStatus, QuotationStatus, SaleStatus)"]
+        DEX["DomainException / Concurrency / BaseEntity"]
+    end
 
-4. **`AutoDealership.Api`** (capa de entrada y composición):
-   - Controladores REST finos agrupados por módulo (sin lógica de negocio).
-   - Middlewares transversales: manejo global de excepciones (`ProblemDetails` RFC 7807), logging estructurado, CORS, encabezados de seguridad.
-   - Configuración de autenticación JWT + cookies de refresh y políticas de autorización basadas en roles y permisos.
-   - Documentación OpenAPI / Swagger y *Health Checks*.
+    subgraph InfraLayer["AutoDealership.Infrastructure"]
+        DB["AppDbContext (EF Core + Identity + Fluent API)"]
+        UOW["UnitOfWork + ExecutionStrategy"]
+        REPO["Repositories concretos"]
+        ID["Identity + JwtTokenService + RefreshTokenStore"]
+        BLOB["AzureBlobStorageService + BlobStorageHealthCheck"]
+        AUD["AuditService (escritura en misma transacción)"]
+    end
 
-### 3.2 Comunicación entre módulos dentro del monolito
+    CTRL --> VAL
+    CTRL --> SRV
+    SRV --> ENT
+    SRV --> ENUM
+    DB --> ENT
+    REPO --> DB
+    UOW --> DB
+    ID --> DB
+    AUD --> DB
+    IFACE -.->|"Implementado por"| InfraLayer
+```
 
-- Los módulos se comunican **en proceso** mediante interfaces de la capa `Application` (nunca accediendo directamente a detalles internos de otro módulo ni duplicando lógica de negocio).
-- Las operaciones que involucran múltiples agregados (por ejemplo, `Sales` actualizando `VehicleInventory` y `Quotations`) coordinan los cambios dentro de una **única transacción** gestionada mediante `IUnitOfWork` / `IDbContextTransaction`.
+### 3.2 Responsabilidades y límites por capa
 
----
+| Capa | Dependencias permitidas | Responsabilidades | Prohibiciones |
+|---|---|---|---|
+| **Domain** | Ninguna (solo BCL .NET) | Entidades conceptuales, enumeraciones, métodos de transición de estado, invariantes de negocio y `DomainException`. | Prohibido referenciar EF Core, Identity, ASP.NET Core, Azure SDK o DTOs HTTP. |
+| **Application** | `Domain` (+ `FluentValidation`) | Casos de uso por módulo (`Services`), DTOs de entrada/salida, validadores FluentValidation, contratos de infraestructura (`IUnitOfWork`, `IBlobStorageService`, `IAuditService`, repositorios específicos). | Prohibido depender de `Infrastructure` o `Api`, construir respuestas HTTP o usar `DbContext` directamente. |
+| **Infrastructure** | `Application`, `Domain` | `AppDbContext`, configuraciones Fluent API, migraciones EF Core, ASP.NET Core Identity, emisión/verificación JWT y almacén de Refresh Tokens, `AzureBlobStorageService`, `AuditService`, `SystemDateTimeProvider`, Health Checks. | Prohibido contener reglas de negocio comerciales que correspondan a `Domain` o `Application`. |
+| **Api** | `Application`, `Infrastructure` (solo DI) | Controladores REST finos, middlewares (`GlobalExceptionMiddleware`, `CsrfProtectionMiddleware`), CORS, políticas de autorización, OpenAPI y endpoints `/health/live`, `/health/ready`. | Prohibido ejecutar lógica de negocio, abrir transacciones o exponer entidades de `Domain` directamente. |
 
-## 4. Diseño del Frontend: React + TypeScript con patrón MVP
-
-Para mantener las entidades/modelos desacoplados de los componentes visuales y facilitar pruebas unitarias con Vitest, cada módulo funcional del frontend se divide en:
-
-- **Model (`model/`)**:
-  - Tipos/DTOs alineados al contrato de la API.
-  - Servicios HTTP específicos del módulo (usando un cliente HTTP central con interceptores para adjuntar el `Access Token` y gestionar la renovación automática con `Refresh Token`).
-- **Presenter (`presenter/`)**:
-  - Encapsula la lógica de presentación, validaciones de formulario, transformación de datos para la vista, manejo de estados (`loading`, `error`, `data`) y orquestación de llamadas al `Model`.
-  - Se implementa como módulos/hooks desacoplados y fácilmente testeables en aislamiento con Vitest.
-- **View (`view/`)**:
-  - Componentes React puros y declarativos construidos con **Tailwind CSS**, **shadcn/ui** y **Recharts** (en el módulo de analítica).
-  - No realizan llamadas HTTP directas ni contienen reglas de negocio; solo renderizan el estado provisto por el Presenter y delegan eventos de usuario.
-
----
-
-## 5. Diseño de Persistencia, Concurrencia y Entorno Local
-
-### 5.1 Modelo relacional (SQL Server — 3FN)
-- **Separación de identidad y perfil**: `AspNetUsers` (Identity) almacena credenciales y seguridad; `Customers` y `Employees` referencian `UserId` (relación 1:1) sin duplicar correo ni contraseña.
-- **Modelo de vehículos (`Brand` → `VehicleModel` → `VehicleUnit`)**:
-  - `Brand`: marca normalizada del fabricante.
-  - `VehicleModel`: modelo técnico asociado a una marca y categoría.
-  - `VehicleUnit`: representa cada automóvil físico individual con `VIN` único, kilometraje, precio de lista, estado (`Available`, `Reserved`, `Sold`, `Inactive`) y fotografías propias.
-- **Metadatos de imágenes**: `VehicleImages` almacena únicamente `BlobName`, `BlobUrl`, `ContentType`, `SizeBytes`, `IsPrimary`, `SortOrder` y `VehicleUnitId` (con índice único filtrado para garantizar una sola imagen principal por vehículo).
-- **Fechas y zona horaria**: todas las fechas se almacenan en **UTC** en SQL Server y se formatean en **`America/Costa_Rica`** en la interfaz de usuario.
-- **Integridad referencial**: uso de `ON DELETE RESTRICT` en relaciones con `Quotations` y `Sales` para impedir borrados que corrompan el historial comercial.
-
-### 5.2 Concurrencia optimista, `EnableRetryOnFailure` y migraciones
-- **Concurrencia optimista**: columna `RowVersion` (`rowversion`/`timestamp`) en `VehicleUnits` y `Quotations`.
-- **Ventas concurrentes**: toda operación de venta se ejecuta dentro de una transacción atómica que verifica el estado y `RowVersion` de `VehicleUnit`, impidiendo que dos empleados vendan simultáneamente el mismo vehículo.
-- **Estrategia de ejecución de EF Core**: `AppDbContext` habilita `EnableRetryOnFailure()`. Por compatibilidad con EF Core, **todas las transacciones explícitas** deben ejecutarse mediante `dbContext.Database.CreateExecutionStrategy().ExecuteAsync(...)`.
-- **Migraciones controladas**: la API **nunca** ejecuta `Database.Migrate()` automáticamente al iniciar; las migraciones se aplican exclusivamente mediante comandos explícitos (`dotnet ef database update` o scripts SQL versionados).
-
-### 5.3 Seguridad de sesiones, CSRF y Cookies (desarrollo vs. producción)
-- **Access Token**: JWT de corta duración mantenido únicamente en memoria en el frontend (nunca en `localStorage`).
-- **Renovación al recargar la página (*silent refresh*)**: al recargar el navegador, la SPA solicita un nuevo Access Token mediante `POST /api/auth/refresh` enviando la cookie `HttpOnly` (`credentials: 'include'`) y el encabezado CSRF `X-XSRF-TOKEN`.
-- **Protección CSRF (*Double-Submit Cookie* + validación de origen)**:
-  - El servidor emite una cookie `XSRF-TOKEN` (`HttpOnly = false`) junto con la sesión o vía endpoint de token CSRF.
-  - El frontend lee la cookie y envía su valor en el encabezado `X-XSRF-TOKEN`.
-  - El backend valida en tiempo constante (`CryptographicOperations.FixedTimeEquals`) que cookie y encabezado coincidan y valida el encabezado `Origin` (o `Referer`) contra `Cors:AllowedOrigins`.
-- **Rotación y detección de reutilización**: cada renovación invalida el Refresh Token previo (guardado como hash con `FamilyId` y `ReplacedByTokenHash`). Si se reutiliza un token revocado/reemplazado, se revoca toda la familia de tokens.
-- **Revocación y cierre de sesión**: `logout` revoca el Refresh Token activo y elimina las cookies; desactivar un usuario revoca todas sus sesiones activas.
-- **Coherencia de cookies locales (`localhost`) y `SameSite`**:
-  - En desarrollo local, tanto frontend (`http://localhost:5173`) como backend (`http://localhost:5000`) utilizan el mismo host **`localhost`**. Para navegadores modernos, distintos puertos en `localhost` son **diferentes orígenes** (por lo que se requiere CORS explícito con `AllowCredentials`, nunca `AllowAnyOrigin`), pero pertenecen al **mismo sitio (*same-site*)**, por lo que `SameSite=Lax` o `SameSite=Strict` permiten enviar la cookie `HttpOnly` de forma consistente.
-  - En desarrollo local sobre HTTP: `HttpOnly = true`, `SameSite = Lax`, `Secure = false` (controlado por `AuthCookies:Secure`).
-  - En producción (HTTPS obligatorio): `HttpOnly = true`, `SameSite = Strict`, `Secure = true`, `Path = /api/auth`.
-
-### 5.4 Docker Compose, Azurite y Health Checks
-- **Red interna vs. navegador**:
-  - Navegador → Backend: `http://localhost:5000` (`VITE_API_BASE_URL`).
-  - Contenedor `backend` → `sqlserver:1433` y `http://azurite:10000/devstoreaccount1`.
-  - `BlobStorage:PublicBaseUrl` expone la base accesible desde el navegador (`http://localhost:10000/devstoreaccount1`).
-- **Azurite**: persiste datos en el volumen `azurite-data:/data`. El contenedor de blobs `vehicle-images` se crea de forma idempotente en desarrollo (`CreateIfNotExistsAsync`) al operar con `AzureBlobStorageService`.
-- **Health Checks definitivos**:
-  - `GET /health/live`: liveness puro de la API (sin dependencias externas).
-  - `GET /health/ready`: readiness verificando SQL Server y Azurite/Blob Storage.
-- **Pruebas de integración**: en Etapa 0 se validan los endpoints de salud, CORS, CSRF y manejo global de errores mediante sustituciones controladas sin SQL Server externo; a partir de la Etapa 1/2 se incorporarán pruebas de integración reales contra instancias SQL Server y Azurite (Docker/Testcontainers).
+### 3.3 Patrones pragmáticos (evitando sobreingeniería)
+- **Entidades**: encapsulan transiciones de estado y reglas locales (p. ej., `VehicleUnit.MarkAsSold()`, `Quotation.ConvertToSale()`).
+- **Servicios de aplicación (`Service Pattern`)**: orquestan casos de uso, validaciones transversales, coordinación entre módulos y transacciones.
+- **Repositorios (`Repository Pattern`)**: se implementan por agregado donde aporten encapsulación real de acceso a datos; las consultas complejas de lectura/analítica (`Analytics`, reportes, catálogo filtrado) utilizan servicios de consulta de solo lectura (`AsNoTracking`) proyectados directamente a DTOs en `Infrastructure` detrás de una interfaz en `Application`, evitando repositorios genéricos vacíos.
+- **Validaciones**: validación estructural de contratos con **FluentValidation** antes de ejecutar lógica; invariantes de negocio en `Domain`/`Application`; integridad física en SQL Server.
+- **Manejo de errores**: centralizado en `GlobalExceptionMiddleware` devolviendo siempre RFC 7807 (`application/problem+json`): `DomainException` → `400`/`409`, `DbUpdateConcurrencyException` → `409 Conflict`, `UnauthorizedAccessException` → `401`, no autorizado → `403`, recurso inexistente → `404`, error no controlado → `500` (sin *stack trace* en producción).
+- **Transacciones**: `AppDbContext` usa `EnableRetryOnFailure()`. Toda transacción explícita debe ejecutarse mediante `IUnitOfWork.ExecuteInTransactionAsync(...)`, que internamente invoca `dbContext.Database.CreateExecutionStrategy().ExecuteAsync(...)`.
+- **Logging y auditoría**: logging estructurado con `ILogger<T>` (nunca registrar contraseñas, tokens ni secretos); auditoría de negocio persistida en `AuditLogs` dentro de la misma transacción de la operación auditable.
 
 ---
 
-## 6. Flujos críticos del sistema (Diagramas Mermaid)
+## 4. Arquitectura del Frontend (MVP idiomático en React)
 
-### 6.1 Flujo de autenticación y renovación de sesión
+> **Aclaración arquitectónica**: React es una librería declarativa basada en componentes y **no implementa el patrón MVP de forma nativa**. En AutoDealership se adopta una **organización MVP idiomática** por módulo (`src/modules/<modulo>/{model,presenter,view}`) para mantener la lógica de presentación y estado desacoplada de los componentes visuales y facilitar pruebas unitarias rápidas con Vitest.
+
+### 4.1 Diagrama 3 — Organización del frontend
+
+```mermaid
+flowchart TB
+    subgraph AppShell["src/app/"]
+        Router["React Router (Rutas Públicas vs. Panel Admin)"]
+        AuthCtx["AuthContext (Estado de sesión en memoria + Silent Refresh)"]
+        Guards["Route Guards (RequireAuth, RequireRole, RequirePermission)"]
+        Layouts["PublicLayout / CustomerLayout / AdminLayout"]
+        Router --> Guards --> Layouts
+        AuthCtx --> Guards
+    end
+
+    subgraph Modules["src/modules/<modulo>/ (MVP idiomático)"]
+        View["view/ (Componentes React puros + Tailwind + shadcn/ui + Recharts)"]
+        Presenter["presenter/ (Custom hooks / lógica de presentación, estado UI y validaciones)"]
+        Model["model/ (DTOs TypeScript + llamadas al API Client del módulo)"]
+        View <-->|"Props + callbacks"| Presenter
+        Presenter <-->|"Casos de uso HTTP"| Model
+    end
+
+    subgraph Shared["src/shared/"]
+        Http["api/httpClient.ts (JWT en memoria, credentials:include, X-XSRF-TOKEN)"]
+        UI["components/ui/ (shadcn/ui)"]
+        Utils["utils/ (dateFormat America/Costa_Rica, cn, currency)"]
+        Types["types/ (PagedResult, ProblemDetails, Permissions)"]
+    end
+
+    Layouts --> View
+    Model --> Http
+    View --> UI
+    Presenter --> Utils
+    Model --> Types
+```
+
+### 4.2 Responsabilidades y convenciones del frontend
+- **Model (`model/`)**: define interfaces DTO equivalentes a los contratos REST y encapsula las llamadas usando `shared/api/httpClient.ts`. No contiene lógica de React.
+- **Presenter (`presenter/`)**: gestiona estado local de pantalla (`loading`, `error`, `items`, `filters`, formularios), formatea datos para presentación y coordina llamadas a `model/`. Es testeable con Vitest sin depender de la API real.
+- **View (`view/`)**: componentes React declarativos con Tailwind CSS, shadcn/ui y Recharts (solo en `analytics`). No llaman a `fetch`/`httpClient` ni contienen reglas de negocio.
+- **Gestión de estado**: estado global mínimo en `app/` únicamente para sesión (`AuthContext` con usuario, rol y permisos en memoria); estado de dominio/pantalla contenido en cada `presenter/`.
+- **Comunicación con la API y manejo de errores**: `httpClient.ts` adjunta `Authorization: Bearer <token>` desde memoria, envía `credentials: 'include'`, adjunta `X-XSRF-TOKEN` en mutaciones, soporta *silent refresh* ante `401` y parsea `ProblemDetails` RFC 7807 en mensajes comprensibles en español.
+- **Rutas y separación Pública vs. Administrativa**:
+  - **Públicas (`/`, `/catalogo`, `/vehiculos/:id`, `/login`, `/registro`)**: bajo `PublicLayout`.
+  - **Cliente autenticado (`/mi-perfil`, `/mis-cotizaciones`)**: protegidas por `RequireAuth` + rol `Customer`.
+  - **Panel Administrativo (`/admin/*`)**: bajo `AdminLayout`, protegidas por `RequireAuth` + `RequireRole(['Employee', 'Administrator'])` y `RequirePermission(...)` como mejora de UX (la autorización real siempre reside en backend).
+
+---
+
+## 5. Seguridad, autenticación y almacenamiento de imágenes
+
+> El detalle normativo de seguridad se encuentra en [security-design.md](./security-design.md). En Etapa 0 solo existe la infraestructura preliminar (`AuthCookieOptions`, `CsrfTokenService` Signed Double-Submit, `CsrfProtectionMiddleware`, `CorsOptions` y `httpClient.ts`); los endpoints comerciales de autenticación y políticas de permisos se implementarán en etapas posteriores.
+
+### Estrategia de almacenamiento de imágenes (Azure Blob Storage / Azurite)
+- **Flujo de carga**: validación previa (extensión, MIME, *magic bytes*, tamaño máximo y cupo por vehículo) → subida a Blob Storage con `BlobName` único (GUID) → inserción de metadatos en SQL Server (`VehicleImages`).
+- **Prevención de archivos huérfanos**: si falla la escritura en SQL Server después de subir el binario, el servicio ejecuta compensación inmediata (`DeleteAsync(blobName)`). Si falla el borrado en Blob Storage al eliminar una imagen, se registra el `BlobName` en log estructurado para limpieza diferida sin dejar enlaces rotos en SQL Server.
+- **Separación de URLs en local**: el backend escribe usando `http://azurite:10000/...` (red interna Docker) y construye URLs de lectura para el navegador usando `BlobStorage:PublicBaseUrl` (`http://localhost:10000/...`).
+
+---
+
+## 6. Diagramas de flujos críticos y despliegue
+
+### 6.1 Diagrama 4 — Flujo de autenticación y renovación
 
 ```mermaid
 sequenceDiagram
     actor User as Usuario
-    participant FE as Frontend (Presenter / HTTP Client)
-    participant API as ASP.NET Core API (AuthController)
-    participant App as AuthService (Application)
-    participant Id as ASP.NET Core Identity / SQL Server
+    participant SPA as Frontend SPA (AuthContext / httpClient)
+    participant API as ASP.NET Core API (Auth + CSRF Middleware)
+    participant Id as ASP.NET Core Identity + SQL Server
 
-    User->>FE: Ingresa email y contraseña
-    FE->>API: POST /api/auth/login (LoginRequestDto)
-    API->>App: LoginAsync(dto)
-    App->>Id: Validar usuario, lockout, IsActive y password hash
+    User->>SPA: Ingresa correo y contraseña
+    SPA->>API: POST /api/auth/login (credentials: include)
+    API->>Id: Verifica usuario, IsActive, lockout y password hash
     alt Credenciales válidas
-        App->>Id: Obtener roles y claims de permisos
-        App->>Id: Persistir nuevo RefreshToken (hash)
-        App-->>API: AccessToken (JWT) + RefreshToken
-        API-->>FE: 200 OK (AccessToken en JSON + RefreshToken en Cookie HttpOnly)
-        FE-->>User: Acceso concedido según rol/permisos
-    else Credenciales inválidas o cuenta bloqueada
-        App-->>API: Error de autenticación
-        API-->>FE: 401 Unauthorized / 403 Forbidden (ProblemDetails)
-        FE-->>User: Muestra mensaje de error
+        API->>Id: Lee roles/permisos y guarda hash de RefreshToken (FamilyId)
+        API-->>SPA: 200 OK (JWT AccessToken en JSON + RefreshToken en Cookie HttpOnly + XSRF-TOKEN firmada)
+        SPA-->>User: Guarda JWT solo en memoria y redirige según rol
+    else Inválidas o cuenta bloqueada/inactiva
+        API-->>SPA: 401 / 403 / 423 (ProblemDetails)
+        SPA-->>User: Muestra error en español
     end
 
-    Note over FE,API: Renovación transparente al expirar AccessToken
-    FE->>API: POST /api/auth/refresh (Cookie HttpOnly automática)
-    API->>App: RefreshAsync(refreshToken)
-    App->>Id: Validar hash, expiración y revocación
-    App->>Id: Revocar token anterior y emitir nuevo (rotación)
-    API-->>FE: 200 OK (Nuevo AccessToken + Nueva Cookie HttpOnly)
+    Note over SPA,API: Recarga de página (silent refresh) o AccessToken expirado
+    SPA->>API: POST /api/auth/refresh (Cookie HttpOnly + Header X-XSRF-TOKEN + Origin)
+    API->>API: Valida Origin + Double-Submit firmado (FixedTimeEquals)
+    API->>Id: Valida hash de RefreshToken
+    alt Token válido y activo
+        API->>Id: Marca token previo como reemplazado y emite nuevo (rotación)
+        API-->>SPA: 200 OK (Nuevo JWT en memoria + nueva Cookie HttpOnly)
+    else Token ya usado (reutilización detectada)
+        API->>Id: Revoca toda la FamilyId de sesiones
+        API-->>SPA: 401 Unauthorized (ProblemDetails)
+    end
 ```
 
----
-
-### 6.2 Flujo de solicitud y atención de cotización
+### 6.2 Diagrama 5 — Flujo de cotización
 
 ```mermaid
 sequenceDiagram
-    actor Customer as Customer
-    actor Employee as Employee (Quotations.Manage)
-    participant FE as Frontend SPA
-    participant API as QuotationsController
-    participant App as QuotationService
+    actor C as Customer
+    actor E as Employee (Quotations.Manage)
+    participant SPA as Frontend SPA
+    participant API as QuotationsController / QuotationService
     participant DB as SQL Server
 
-    Customer->>FE: Selecciona vehículo y solicita cotización
-    FE->>API: POST /api/quotations (CreateQuotationDto)
-    API->>App: CreateQuotationAsync(customerId, dto)
-    App->>DB: Verificar VehicleUnit = Available y sin cotización activa duplicada
-    alt Validación exitosa
-        App->>DB: Insertar Quotation (Status = Pending, ListPriceSnapshot)
-        API-->>FE: 201 Created (QuotationDto)
-        FE-->>Customer: Confirmación con folio de cotización
-    else Vehículo no disponible o duplicada
-        API-->>FE: 409 Conflict (ProblemDetails)
-        FE-->>Customer: Notifica motivo
+    C->>SPA: Solicita cotización en ficha de vehículo Available
+    SPA->>API: POST /api/quotations (Bearer JWT + CreateQuotationDto)
+    API->>DB: Verifica VehicleUnit = Available y sin cotización activa duplicada
+    alt Válido
+        API->>DB: Inserta Quotation (Pending, ListPriceSnapshot, CreatedAtUtc)
+        API-->>SPA: 201 Created (QuotationDto)
+    else Unidad Reserved/Sold/Inactive o duplicada
+        API-->>SPA: 409 Conflict (ProblemDetails)
     end
 
-    Note over Employee,DB: Atención comercial por empleado
-    Employee->>FE: Abre cotización y envía oferta (precio, descuento, vigencia)
-    FE->>API: PUT /api/quotations/{id}/respond (RespondQuotationDto)
-    API->>App: RespondQuotationAsync(employeeId, id, dto)
-    App->>DB: Validar permisos, estado válido y vigencia
-    App->>DB: Actualizar Quotation (Status = Quoted, QuotedPrice, ValidUntilUtc)
-    API-->>FE: 200 OK (QuotationDto)
-    FE-->>Employee: Cotización actualizada y visible para el cliente
+    Note over E,DB: Atención comercial
+    E->>SPA: Asigna y responde cotización (precio, descuento, vigencia, RowVersion)
+    SPA->>API: PUT /api/quotations/{id}/respond (Bearer JWT)
+    API->>DB: Valida permiso, estado válido y RowVersion
+    API->>DB: Actualiza Quotation (Quoted, QuotedPrice, ValidUntilUtc) + AuditLog
+    API-->>SPA: 200 OK (QuotationDto)
 ```
 
----
-
-### 6.3 Flujo transaccional de registro de venta
+### 6.3 Diagrama 6 — Flujo de venta transaccional
 
 ```mermaid
 sequenceDiagram
-    actor Employee as Employee (Sales.Create)
-    participant FE as Frontend SPA
-    participant API as SalesController
-    participant App as SaleService
+    actor E as Employee (Sales.Create)
+    participant SPA as Frontend SPA
+    participant API as SalesController / SaleService
     participant DB as SQL Server
 
-    Employee->>FE: Registra venta (cliente, vehículo, cotización opcional, pago)
-    FE->>API: POST /api/sales (CreateSaleDto)
-    API->>App: CreateSaleAsync(employeeId, dto)
-    App->>DB: BEGIN TRANSACTION
-    App->>DB: Leer VehicleUnit (verificar Status Available/Reserved y RowVersion)
-    alt Vehículo disponible y sin conflicto de concurrencia
-        App->>DB: Insertar Sale (Folio único, FinalPrice, Status = Completed)
-        App->>DB: Actualizar VehicleUnit (Status = Sold)
-        opt Venta originada en cotización
-            App->>DB: Actualizar Quotation origen (Status = ConvertedToSale)
+    E->>SPA: Registra venta (cliente, VehicleUnitId, RowVersion, cotización opcional, pago)
+    SPA->>API: POST /api/sales (Bearer JWT + CreateSaleDto)
+    API->>DB: CreateExecutionStrategy().ExecuteAsync -> BEGIN TRANSACTION
+    API->>DB: Lee VehicleUnit y valida Status (Available/Reserved) y RowVersion
+    alt Disponible y sin conflicto de concurrencia
+        API->>DB: Inserta Sale (Completed, folio único, FinalPrice, SoldAtUtc)
+        API->>DB: Actualiza VehicleUnit (Status = Sold)
+        opt Cotización origen válida
+            API->>DB: Actualiza Quotation origen (ConvertedToSale)
         end
-        App->>DB: Cancelar otras cotizaciones abiertas de la misma VehicleUnit
-        App->>DB: COMMIT TRANSACTION
-        API-->>FE: 201 Created (SaleDto)
-        FE-->>Employee: Venta confirmada con comprobante
-    else Vehículo ya vendido o DbUpdateConcurrencyException
-        App->>DB: ROLLBACK TRANSACTION
-        API-->>FE: 409 Conflict (ProblemDetails)
-        FE-->>Employee: Alerta de conflicto de inventario
+        API->>DB: Cancela otras cotizaciones abiertas de la misma VehicleUnit
+        API->>DB: Inserta AuditLog (SaleCreated)
+        API->>DB: COMMIT TRANSACTION
+        API-->>SPA: 201 Created (SaleDto)
+    else Unidad ya vendida o DbUpdateConcurrencyException
+        API->>DB: ROLLBACK TRANSACTION
+        API-->>SPA: 409 Conflict (ProblemDetails: CONCURRENCY_CONFLICT)
     end
 ```
 
----
-
-### 6.4 Flujo de carga de imágenes a Azure Blob Storage
+### 6.4 Diagrama 7 — Flujo de carga de fotografías
 
 ```mermaid
 sequenceDiagram
-    actor Staff as Employee (VehicleImages.Manage) / Admin
-    participant FE as Frontend SPA
-    participant API as VehicleImagesController
-    participant App as VehicleImageService
-    participant Blob as Azure Blob Storage
+    actor S as Employee (VehicleImages.Manage) / Admin
+    participant SPA as Frontend SPA
+    participant API as VehicleImagesController / VehicleImageService
+    participant Blob as Azure Blob Storage / Azurite
     participant DB as SQL Server
 
-    Staff->>FE: Selecciona imagen(es) del vehículo
-    FE->>API: POST /api/vehicles/{vehicleId}/images (multipart/form-data)
-    API->>App: UploadImageAsync(vehicleId, fileStream, metadata)
-    App->>DB: Verificar existencia de VehicleUnit y límite de imágenes
-    App->>App: Validar MIME, extensión, magic bytes y tamaño máximo
-    App->>Blob: Subir archivo con BlobName único (GUID)
-    Blob-->>App: Confirmación + URI del blob
-    App->>DB: Insertar metadatos en VehicleImages (BlobName, BlobUrl, SizeBytes, ContentType, IsPrimary, SortOrder)
-    alt Guardado en BD exitoso
-        API-->>FE: 201 Created (VehicleImageDto)
-        FE-->>Staff: Imagen visible en galería del vehículo
+    S->>SPA: Selecciona fotografía(s) del vehículo
+    SPA->>API: POST /api/vehicles/{vehicleUnitId}/images (multipart/form-data)
+    API->>DB: Verifica VehicleUnit existente y cupo máximo
+    API->>API: Valida extensión, MIME, magic bytes y tamaño máximo
+    API->>Blob: Sube binario con BlobName único (GUID)
+    Blob-->>API: Confirmación de escritura
+    API->>DB: Inserta metadatos en VehicleImages (BlobName, BlobUrl, SizeBytes, IsPrimary, SortOrder)
+    alt Persistencia exitosa en SQL Server
+        API-->>SPA: 201 Created (VehicleImageDto)
     else Error al guardar metadatos en SQL Server
-        App->>Blob: Compensación: Eliminar blob recién subido
-        API-->>FE: 500 Internal Server Error (ProblemDetails)
-        FE-->>Staff: Notifica error sin dejar archivos huérfanos
+        API->>Blob: Compensación: DeleteIfExistsAsync(BlobName)
+        API-->>SPA: 500 Internal Server Error (ProblemDetails)
     end
+```
+
+### 6.5 Diagrama 8 — Despliegue local mediante Docker Compose
+
+```mermaid
+flowchart LR
+    Browser["Navegador del desarrollador (Windows Host)"]
+
+    subgraph DockerHost["Docker Compose — Red autodealership-net (bridge)"]
+        FE["frontend (React + Vite) :5173"]
+        BE["backend (ASP.NET Core 10) :8080"]
+        SQL["sqlserver (SQL Server 2022 Developer) :1433"]
+        AZ["azurite (Azure Blob Emulator) :10000"]
+
+        VolSQL[("Volumen sqlserver-data (/var/opt/mssql)")]
+        VolAZ[("Volumen azurite-data (/data)")]
+
+        BE -->|"Server=sqlserver,1433"| SQL
+        BE -->|"http://azurite:10000/devstoreaccount1"| AZ
+        SQL --- VolSQL
+        AZ --- VolAZ
+    end
+
+    Browser -->|"http://localhost:5173"| FE
+    Browser -->|"http://localhost:5000 (VITE_API_BASE_URL)"| BE
+    Browser -.->|"http://localhost:10000 (BlobStorage:PublicBaseUrl)"| AZ
 ```

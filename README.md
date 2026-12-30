@@ -4,11 +4,19 @@ Plataforma web empresarial para la gestión de concesionario de automóviles con
 
 ## Documentación técnica
 
-- [Análisis funcional y requisitos](docs/requirements.md)
-- [Casos de uso](docs/use-cases.md)
+- [Análisis funcional y requisitos (incluye estado de Etapa 0)](docs/requirements.md)
+- [Casos de uso y diagramas de interacción](docs/use-cases.md)
+- [Reglas de negocio e invariantes](docs/business-rules.md)
 - [Arquitectura técnica y diagramas](docs/architecture.md)
-- [Decisiones arquitectónicas (ADRs)](docs/technical-decisions.md)
+- [Módulos y límites del sistema](docs/modules.md)
+- [Diseño inicial de API REST](docs/api-design.md)
+- [Diseño de seguridad, autenticación y autorización](docs/security-design.md)
+- [Diseño de estadísticas, dashboard y reportes](docs/analytics-design.md)
+- [Matriz de trazabilidad](docs/traceability-matrix.md)
+- [Decisiones de arquitectura (ADRs)](docs/technical-decisions.md)
 - [Estructura del proyecto](docs/project-structure.md)
+
+> **Estado actual del proyecto**: Etapa 0 (Fundación técnica, Docker Compose, pruebas unitarias/integración/frontend y smoke tests E2E) verificada; Etapa 1 (Análisis y Arquitectura) documentada en `/docs`. Aún no existen tablas comerciales ni endpoints de negocio.
 
 ---
 

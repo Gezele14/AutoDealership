@@ -1,100 +1,172 @@
-# Registro de Decisiones Arquitectónicas (ADRs) — AutoDealership
+# Registro de Decisiones de Arquitectura (ADRs) — AutoDealership
 
-Este documento registra las decisiones arquitectónicas clave de **AutoDealership**, su contexto, alternativas evaluadas y consecuencias. Todas las decisiones listadas han sido revisadas y aprobadas como línea base de arquitectura.
+Este documento registra las decisiones arquitectónicas clave de **AutoDealership**. Cada ADR incluye contexto, problema, opciones consideradas, decisión, justificación, consecuencias y estado (`Propuesto`, `Aprobado` o `Rechazado`). Ninguna decisión nueva se marca como `Aprobado` sin confirmación explícita del usuario.
 
 ---
 
 ## ADR-001: Monolito modular frente a microservicios
 
-- **Estado**: Aceptado (Directriz base del proyecto)
-- **Contexto**: AutoDealership abarca múltiples dominios comerciales estrechamente relacionados (catálogo, inventario, cotizaciones, ventas, clientes, empleados y analítica) que requieren fuerte consistencia transaccional (ej. registrar una venta, marcar vehículo como `Sold` y cerrar cotizaciones abiertas de forma atómica) y un desarrollo ágil y mantenible.
-- **Decisión**: Implementar el backend como un **Monolito Modular** en ASP.NET Core 10, organizando el código internamente en módulos cohesivos con fronteras claras y comunicación en proceso mediante contratos de la capa `Application`.
-- **Alternativas consideradas**:
-  - *Microservicios*: Exige mensajería distribuida, transacciones distribuidas (patrón Saga), mayor complejidad operativa, latencia de red entre servicios y sobrecosto de despliegue innecesario para el alcance actual.
-  - *Monolito tradicional sin modularización*: Tiende a acoplar controladores y consultas en una estructura difícil de mantener y probar a medida que crece.
+- **Estado**: Aprobado
+- **Contexto**: AutoDealership agrupa dominios fuertemente relacionados (catálogo, inventario, cotizaciones, ventas, clientes, empleados, analítica y auditoría) con necesidad de transacciones ACID locales y entregas iterativas ordenadas.
+- **Problema**: Elegir un estilo arquitectónico que mantenga fronteras claras por módulo sin introducir la complejidad operativa de sistemas distribuidos.
+- **Opciones consideradas**:
+  1. Monolito modular en un único proceso ASP.NET Core 10.
+  2. Arquitectura de microservicios independientes con comunicación HTTP/mensajería y Sagas.
+  3. Monolito plano sin separación modular.
+- **Decisión**: Implementar un **Monolito Modular** con módulos cohesivos dentro de un único despliegue de backend.
+- **Justificación**: Permite transacciones ACID nativas en SQL Server (críticas en ventas + inventario + cotizaciones), menor latencia, depuración simple y evolución futura a extracción de módulos si el negocio lo requiere.
 - **Consecuencias**:
-  - **Positivas**: Transacciones ACID locales simples en SQL Server, despliegue unificado, menor latencia, depuración directa y posibilidad real de extraer un módulo en el futuro si el crecimiento lo justifica.
-  - **Negativas / Riesgos**: Requiere disciplina arquitectónica estricta para evitar dependencias cruzadas indebidas entre módulos (se mitigará con estructura por módulos y revisiones en cada etapa).
+  - *Positivas*: Simplicidad operativa, alta consistencia transaccional y pruebas de integración directas.
+  - *Negativas*: Exige disciplina de equipo para no crear dependencias cruzadas indebidas entre módulos.
 
 ---
 
-## ADR-002: Microsoft SQL Server (relacional 3FN) frente a NoSQL
+## ADR-002: Arquitectura por capas (`Domain`, `Application`, `Infrastructure`, `Api`)
 
-- **Estado**: Aceptado (Directriz base del proyecto)
-- **Contexto**: El dominio del concesionario es altamente relacional (Marcas → Modelos → Unidades físicas con VIN único → Cotizaciones → Ventas → Clientes/Empleados) y exige integridad referencial estricta, transacciones atómicas y consultas agregadas complejas para dashboards y reportes.
-- **Decisión**: Utilizar **Microsoft SQL Server** con un modelo relacional normalizado hasta **3FN**, administrado mediante **Entity Framework Core** y migraciones versionadas.
-- **Alternativas consideradas**:
-  - *Base de datos documental NoSQL (ej. MongoDB)*: Facilita esquemas flexibles, pero dificulta la integridad referencial fuerte, requiere duplicación de datos para consultas cruzadas y complica reportes agregados y transacciones multi-entidad.
+- **Estado**: Aprobado
+- **Contexto**: El proyecto requiere mantenibilidad empresarial, principios SOLID, alta testabilidad con xUnit y desacoplamiento entre reglas de negocio e infraestructura.
+- **Problema**: Evitar que controladores, EF Core, Identity y Azure SDK queden acoplados a las reglas del negocio.
+- **Opciones consideradas**:
+  1. Arquitectura por capas de 4 proyectos con dependencias hacia el centro (`Domain` ← `Application` ← `Infrastructure` / `Api`).
+  2. Arquitectura de 2 capas (Controllers → DbContext).
+  3. Arquitectura hexagonal con múltiples adaptadores por operación (sobreingeniería).
+- **Decisión**: Mantener 4 capas estrictas (`AutoDealership.Domain`, `AutoDealership.Application`, `AutoDealership.Infrastructure`, `AutoDealership.Api`), combinando `Service Pattern` y `Repository Pattern` únicamente donde aporten abstracción real (y servicios de lectura proyectada para analítica).
+- **Justificación**: Aísla `Domain` con cero dependencias externas, mantiene contratos explícitos vía DTOs y permite sustituir infraestructura en pruebas.
 - **Consecuencias**:
-  - **Positivas**: Integridad referencial garantizada por el motor (`FOREIGN KEY`, índices únicos filtrados, `RowVersion`), transacciones ACID nativas, soporte excelente en EF Core y consultas agregadas eficientes para el módulo de `Analytics`.
-  - **Negativas / Riesgos**: Los cambios de esquema requieren migraciones planificadas y disciplina para evitar desnormalización accidental.
+  - *Positivas*: Reglas de negocio fácilmente probables y bajo acoplamiento.
+  - *Negativas*: Mayor número de archivos de contrato y mapeo DTO ↔ Entidad.
 
 ---
 
-## ADR-003: Almacenamiento externo de imágenes en Azure Blob Storage
+## ADR-003: Uso de Entity Framework Core como ORM y motor de migraciones
 
-- **Estado**: Aceptado (incluyendo Azurite para desarrollo local)
-- **Contexto**: Cada vehículo contará con una galería de múltiples fotografías de alta resolución. Guardar archivos binarios (`VARBINARY(MAX)`) en SQL Server incrementa el tamaño de respaldos, degrada el rendimiento de memoria/caché de la base de datos y encarece el almacenamiento.
-- **Decisión**: Almacenar todos los archivos binarios de imágenes en **Azure Blob Storage** y guardar únicamente sus referencias y metadatos (`BlobName`, `BlobUrl`, `ContentType`, `SizeBytes`, `IsPrimary`, `SortOrder`) en la tabla `VehicleImages` de SQL Server. En entornos de desarrollo local se propone utilizar **Azurite** (emulador oficial de Azure Storage) detrás de la interfaz `IBlobStorageService`.
-- **Alternativas consideradas**:
-  - *Almacenamiento en SQL Server*: Descartado explícitamente por reglas de arquitectura y rendimiento.
-  - *Almacenamiento en sistema de archivos local del servidor API*: Acopla la API al disco del host, dificulta escalado horizontal y complica respaldos.
+- **Estado**: Aprobado
+- **Contexto**: El backend en ASP.NET Core 10 interactúa con SQL Server y ASP.NET Core Identity, requiriendo modelo relacional normalizado, concurrencia optimista (`RowVersion`) y evolución controlada del esquema.
+- **Problema**: Seleccionar el mecanismo de acceso a datos y versionado de esquema más seguro y productivo para el stack .NET 10.
+- **Opciones consideradas**:
+  1. Entity Framework Core 10 con configuraciones Fluent API y migraciones explícitas.
+  2. Micro-ORM (Dapper) con scripts SQL manuales para todo el CRUD.
+  3. ADO.NET puro.
+- **Decisión**: Utilizar **Entity Framework Core 10** con configuraciones Fluent API, consultas parametrizadas, `AsNoTracking()` para lecturas/analítica y migraciones aplicadas **únicamente mediante comandos explícitos** (nunca al arranque de la API).
+- **Justificación**: Integración nativa con ASP.NET Core Identity, soporte de primera clase para `RowVersion`, estrategias de reintento (`EnableRetryOnFailure`), migraciones versionadas en Git y prevención automática de SQL Injection.
 - **Consecuencias**:
-  - **Positivas**: Base de datos liviana y rápida, entrega directa y eficiente de imágenes, escalabilidad de almacenamiento y fácil integración con CDN si se requiere en el futuro.
-  - **Negativas / Riesgos**: La escritura involucra dos sistemas (Blob Storage + SQL Server); se mitiga implementando lógica de compensación (eliminar el blob si falla la inserción de metadatos en SQL Server).
+  - *Positivas*: Alta productividad, integridad tipada y control versionado de esquema.
+  - *Negativas*: Requiere cuidar proyecciones en consultas de lectura para evitar sobrecarga de *tracking* o consultas N+1.
 
 ---
 
-## ADR-004: Patrón MVP (Model-View-Presenter) en el frontend con React
+## ADR-004: Microsoft SQL Server (relacional 3FN) frente a NoSQL
 
-- **Estado**: Aceptado (implementación idiomática de MVP en React)
-- **Contexto**: El frontend utiliza React + TypeScript + Vite + Tailwind CSS + shadcn/ui + Recharts. Se requiere mantener las entidades/modelos completamente independientes de los componentes visuales y garantizar alta facilidad de pruebas con Vitest.
-- **Decisión**: Aplicar el patrón **MVP** por cada módulo funcional (`model/`, `presenter/`, `view/`) de forma idiomática para React:
-  - **Model**: DTOs y clientes HTTP del módulo.
-  - **Presenter**: Lógica de presentación, estado, validaciones y coordinación de casos de uso encapsulada en módulos/hooks testeables independientemente del DOM.
-  - **View**: Componentes React presentacionales puros que solo renderizan datos recibidos y delegan eventos al Presenter.
-- **Alternativas consideradas**:
-  - *Lógica directa dentro de componentes React*: Genera componentes monolíticos difíciles de probar y viola la separación de responsabilidades.
-  - *MVP clásico con interfaces mutables y clases imperativas*: Lucha contra el modelo declarativo de React y añade código repetitivo innecesario.
+- **Estado**: Aprobado
+- **Contexto**: El negocio maneja relaciones estrictas (`Brand → VehicleModel → VehicleUnit → Quotations / Sales`), unicidad de `VIN`, restricción de una sola venta `Completed` por unidad y agregaciones financieras.
+- **Problema**: Definir el motor de base de datos que garantice integridad referencial, consistencia transaccional y consultas analíticas precisas.
+- **Opciones consideradas**:
+  1. Microsoft SQL Server con modelo relacional normalizado hasta 3FN.
+  2. Base de datos documental NoSQL (ej. MongoDB).
+- **Decisión**: Utilizar **Microsoft SQL Server** (Developer en Docker Compose local) con normalización hasta 3FN, claves foráneas con `ON DELETE RESTRICT` en historiales e índices únicos filtrados.
+- **Justificación**: Los requisitos de integridad financiera, prevención física de doble venta y reportes agregados son resueltos de forma nativa por un motor relacional ACID.
 - **Consecuencias**:
-  - **Positivas**: Vistas limpias y reutilizables, Presenters probables con Vitest de manera rápida y determinista, y bajo acoplamiento con la librería de UI.
-  - **Negativas / Riesgos**: Requiere respetar estrictamente la convención de carpetas y no mezclar llamadas HTTP en componentes `view/`.
+  - *Positivas*: Integridad garantizada a nivel de motor, transacciones robustas y excelente rendimiento en agregaciones.
+  - *Negativas*: Cambios de esquema requieren migraciones planificadas.
 
 ---
 
-## ADR-005: Separación por capas (`Domain`, `Application`, `Infrastructure`, `Api`) y patrones Repository / Service
+## ADR-005: Almacenamiento externo de imágenes en Azure Blob Storage (y Azurite local)
 
-- **Estado**: Aceptado (Directriz base del proyecto)
-- **Contexto**: Se requiere una arquitectura empresarial mantenible, alineada con SOLID, donde la lógica de negocio no se duplique ni dependa de detalles de infraestructura (EF Core, Identity, Azure SDK, HTTP).
-- **Decisión**: Estructurar el backend en cuatro proyectos con dependencias estrictamente unidireccionales hacia el centro:
-  - `Domain` (sin dependencias)
-  - `Application` (depende solo de `Domain`)
-  - `Infrastructure` (depende de `Application` y `Domain`)
-  - `Api` (depende de `Application` y registra DI de `Infrastructure`)
-  - Aplicar **Repository Pattern** únicamente donde aporte abstracción real de persistencia y **Service Pattern** en `Application` para orquestar casos de uso, evitando repositorios genéricos vacíos que oculten capacidades de consulta proyectada o compliquen reportes de `Analytics`.
-- **Alternativas consideradas**:
-  - *Arquitectura de 2 capas (Controllers → DbContext)*: Rápida al inicio pero mezcla lógica de negocio, persistencia y transporte; dificulta pruebas unitarias.
-  - *Repositorio genérico estricto sobre cada tabla*: Suele derivar en abstracciones con fugas (`IQueryable` expuesto) o consultas ineficientes en dashboards/reportes.
+- **Estado**: Aprobado
+- **Contexto**: Cada `VehicleUnit` admite al menos 3 fotografías (hasta un límite configurable, ej. 15).
+- **Problema**: Almacenar archivos binarios en SQL Server inflaría respaldos, degradaría caché/memoria y encarecería la base de datos.
+- **Opciones consideradas**:
+  1. Azure Blob Storage para binarios + SQL Server únicamente para referencias y metadatos (`VehicleImages`), usando **Azurite** en desarrollo local.
+  2. Almacenamiento `VARBINARY(MAX)` en SQL Server.
+  3. Sistema de archivos local del servidor API.
+- **Decisión**: Almacenar binarios exclusivamente en **Azure Blob Storage** detrás de `IBlobStorageService`, con **Azurite** (volumen persistente `azurite-data`) en Docker Compose local y compensación de borrado si falla SQL Server.
+- **Justificación**: Mantiene SQL Server liviano, permite entrega directa de imágenes por URL pública (`BlobStorage:PublicBaseUrl`) y desacopla almacenamiento del host API.
 - **Consecuencias**:
-  - **Positivas**: Reglas de negocio aisladas y fáciles de probar con xUnit, intercambio sencillo de infraestructura (ej. mock de `IBlobStorageService`), y contratos explícitos mediante DTOs.
-  - **Negativas / Riesgos**: Mayor cantidad inicial de archivos y mapeos DTO ↔ Entidad, compensado ampliamente por la claridad y mantenibilidad a mediano plazo.
+  - *Positivas*: Escalabilidad de medios, respaldos rápidos de BD y paridad local/nube.
+  - *Negativas*: Escritura coordinada entre dos sistemas (mitigada con compensación de borrado para evitar huérfanos).
 
 ---
 
-## ADR-006: Estrategia de autenticación y autorización (Identity + JWT + Refresh Cookie + Permisos granulares)
+## ADR-006: Estrategia de autenticación, sesiones, bloqueo y protección CSRF
 
-- **Estado**: Aceptado
-- **Contexto**: El frontend es una SPA en React/Vite que consume una ASP.NET Core 10 Web API. Además de los tres roles base (`Customer`, `Employee`, `Administrator`), el rol `Employee` requiere permisos granulares configurables por el administrador.
-- **Decisión propuesta**:
-  1. Usar **ASP.NET Core Identity** para gestión segura de usuarios, hashing de contraseñas, roles, *claims* y bloqueo de cuenta (*lockout*).
-  2. Emitir un **JWT Access Token** de corta duración (ej. 15 minutos) mantenido únicamente en memoria en el frontend (nunca en `localStorage`, reduciendo riesgo de robo vía XSS). Al recargar la página, la SPA realiza un *silent refresh* contra `/api/auth/refresh` para restaurar el token en memoria.
-  3. Emitir un **Refresh Token** de mayor duración (ej. 7 días) persistido en SQL Server en formato hasheado (`FamilyId` + `ReplacedByTokenHash`) y enviado **exclusivamente** mediante cookie `HttpOnly` (`Secure` y `SameSite` configurados por entorno; en desarrollo ambos servicios usan `localhost` para coherencia *same-site*), con **rotación en cada uso**, detección de reutilización (revocando toda la familia de sesión) y revocación inmediata en logout o desactivación de usuario.
-  4. Implementar protección **CSRF** mediante *Double-Submit Cookie* (`XSRF-TOKEN` + encabezado `X-XSRF-TOKEN` comparados en tiempo constante) junto con validación de `Origin` contra la lista explícita de orígenes permitidos en CORS (`AllowCredentials`, nunca `AllowAnyOrigin`).
-  5. Implementar autorización granular para `Employee` mediante **Policy-based Authorization** sobre *claims* de permisos (`Customers.View`, `Customers.Manage`, `Inventory.View`, `Inventory.Manage`, `VehicleImages.Manage`, `Quotations.View`, `Quotations.Manage`, `Sales.View`, `Sales.Create`).
-  6. Mantener como capacidades **estrictamente exclusivas de `Administrator`** (no asignables a `Employee`): anulación de ventas, gestión de empleados, gestión de administradores, gestión de usuarios/roles/permisos, dashboard administrativo y reportes comerciales.
-- **Alternativas consideradas**:
-  - *JWT almacenado en `localStorage` sin Refresh Token*: Vulnerable a extracción por XSS y difícil de revocar ante desactivación de empleados.
-  - *Autenticación 100% por Cookies de ASP.NET Core Identity*: Válida para SPA en el mismo dominio, pero requiere gestión explícita de tokens antiforgery (CSRF) en cada mutación y ofrece menor flexibilidad si se incorporan clientes móviles o integraciones API futuras.
+- **Estado**: Aprobado
+- **Contexto**: La SPA React (`localhost:5173`) consume la Web API (`localhost:5000`) con tres roles (`Customer`, `Employee`, `Administrator`), 9 permisos granulares asignables a `Employee` y recuperación de contraseña por correo electrónico.
+- **Problema**: Diseñar sesiones seguras frente a XSS, CSRF, fuerza bruta y robo de tokens, con revocación efectiva al desactivar usuarios y permisos aplicados en backend.
+- **Opciones consideradas**:
+  1. ASP.NET Core Identity + JWT Access Token de **15 minutos** en memoria + Refresh Token rotatorio de **7 días** en cookie `HttpOnly` (con detección de reutilización) + *lockout* de **5 intentos / 15 minutos** + CSRF Signed Double-Submit (`IDataProtectionProvider`) + recuperación por correo (Mailpit en local / SMTP seguro en producción) + autorización backend por políticas.
+  2. JWT guardado en `localStorage`.
+  3. Sesiones 100% por cookie sin JWT.
+- **Decisión**: Adoptar la **Opción 1**, prohibiendo `localStorage` para tokens, exigiendo `Origin`/`Referer` + firma criptográfica + comparación `FixedTimeEquals` en CSRF, reservando anulación de ventas y administración de usuarios/empleados/roles/permisos exclusivamente a `Administrator`, e incluyendo recuperación de contraseña sin enumeración de correos ni registro de tokens en logs.
+- **Justificación**: Minimiza el impacto de XSS, bloquea CSRF incluso ante *cookie tossing*, mitiga fuerza bruta con Identity *lockout* y permite revocación inmediata de sesiones.
 - **Consecuencias**:
-  - **Positivas**: Alta seguridad contra XSS y sesiones comprometidas, revocación efectiva de empleados desactivados, compatibilidad nativa con OpenAPI/Swagger y autorización fina por permiso.
-  - **Negativas / Riesgos**: Requiere configurar correctamente CORS con credenciales (`AllowCredentials`) y política de cookies entre orígenes en desarrollo y producción.
+  - *Positivas*: Seguridad de nivel empresarial y control granular en backend.
+  - *Negativas*: Requiere coherencia de orígenes `localhost` en desarrollo, CORS explícito con `AllowCredentials`, *silent refresh* al recargar la página y servicio SMTP (Mailpit) en el entorno local.
+
+---
+
+## ADR-007: Organización MVP idiomática en el frontend
+
+- **Estado**: Aprobado
+- **Contexto**: El frontend utiliza React + TypeScript + Vite + Tailwind CSS + shadcn/ui + Recharts y requiere separar claramente estado/lógica de presentación de los componentes visuales.
+- **Problema**: Evitar componentes React monolíticos que mezclen llamadas HTTP, validaciones y renderizado, sin forzar un MVP imperativo incompatible con React.
+- **Opciones consideradas**:
+  1. Organización modular MVP idiomática `src/modules/<modulo>/{model,presenter,view}`.
+  2. Lógica de negocio y llamadas `fetch` directamente dentro de componentes React.
+  3. MVP clásico imperativo con interfaces de vista mutables.
+- **Decisión**: Adoptar **MVP idiomático por módulo** (`model/` para DTOs y llamadas API, `presenter/` para hooks/estado y lógica de presentación testeable con Vitest, `view/` para componentes presentacionales puros).
+- **Justificación**: Respeta el modelo declarativo de React mientras logra separación real de responsabilidades y pruebas rápidas sin acoplamiento al DOM o red.
+- **Consecuencias**:
+  - *Positivas*: Alta testabilidad con Vitest y vistas limpias/reutilizables.
+  - *Negativas*: Requiere disciplina para no introducir llamadas a `httpClient` dentro de `view/`.
+
+---
+
+## ADR-008: Manejo de concurrencia optimista con `RowVersion`
+
+- **Estado**: Aprobado
+- **Contexto**: Múltiples empleados pueden editar inventario, tomar cotizaciones o intentar registrar la venta del mismo automóvil físico simultáneamente.
+- **Problema**: Prevenir sobrescrituras silenciosas y doble venta de la misma `VehicleUnit` sin introducir bloqueos pesimistas prolongados que degraden la concurrencia.
+- **Opciones consideradas**:
+  1. Concurrencia optimista con columna `RowVersion` (`rowversion` en SQL Server) + índice único filtrado para ventas `Completed` + respuesta `409 Conflict`.
+  2. Bloqueos pesimistas (`UPDLOCK`/`HOLDLOCK`) prolongados durante la edición en UI.
+  3. Sin control de concurrencia (*last write wins*).
+- **Decisión**: Implementar **concurrencia optimista con `RowVersion`** en `VehicleUnit`, `Quotation` y `Sale`, respaldada por restricciones únicas en SQL Server y traducción uniforme a `409 Conflict` (`ProblemDetails`).
+- **Justificación**: Protege la integridad del inventario y ventas con excelente rendimiento y experiencia clara de resolución de conflictos.
+- **Consecuencias**:
+  - *Positivas*: Cero sobrescrituras silenciosas y protección absoluta contra doble venta.
+  - *Negativas*: Los contratos de edición/venta deben transportar `rowVersion` y el frontend debe manejar `409 Conflict` recargando la entidad.
+
+---
+
+## ADR-009: Manejo de transacciones con `EnableRetryOnFailure` y estrategia de ejecución
+
+- **Estado**: Aprobado
+- **Contexto**: `AppDbContext` habilita `EnableRetryOnFailure()` para resiliencia ante fallos transitorios de SQL Server, mientras operaciones como `CreateSale` y `CancelSale` requieren transacciones explícitas multi-entidad.
+- **Problema**: En EF Core, abrir `BeginTransactionAsync()` directamente con `EnableRetryOnFailure()` activo lanza una excepción de estrategia de ejecución si no se envuelve correctamente.
+- **Opciones consideradas**:
+  1. Mantener `EnableRetryOnFailure()` y encapsular toda transacción explícita mediante `IUnitOfWork.ExecuteInTransactionAsync(...)` usando `dbContext.Database.CreateExecutionStrategy().ExecuteAsync(...)`.
+  2. Desactivar `EnableRetryOnFailure()`.
+- **Decisión**: Adoptar la **Opción 1** centralizando la ejecución transaccional en `UnitOfWork`.
+- **Justificación**: Combina resiliencia frente a errores transitorios de SQL Server con atomicidad estricta en ventas, anulaciones y operaciones compuestas.
+- **Consecuencias**:
+  - *Positivas*: Código transaccional limpio, reutilizable y compatible con reintentos de EF Core.
+  - *Negativas*: Todas las operaciones dentro del bloque transaccional deben diseñarse de manera idempotente ante reintentos.
+
+---
+
+## ADR-010: Estrategia de auditoría e historial de operaciones (`AuditLogs`)
+
+- **Estado**: **Aprobado**
+- **Contexto**: El sistema requiere trazabilidad formal de operaciones críticas: registro y anulación de ventas (con motivo obligatorio y administrador responsable), cambios de estado de inventario (incluida reserva manual), asignación/revocación de permisos y gestión de empleados/administradores.
+- **Problema**: Definir cómo persistir el historial de auditoría de modo que sea confiable, consultable desde el panel administrativo e imposible de perder si falla la transacción o de quedar huérfano ante un rollback.
+- **Opciones consideradas**:
+  1. Tabla `AuditLogs` en SQL Server escrita **dentro de la misma transacción** de la operación auditable mediante `IAuditService` (registrando actor, acción, entidad afectada, fecha UTC y contexto necesario, sin contraseñas, tokens, secretos ni datos sensibles innecesarios).
+  2. Registro únicamente en archivos de log de texto (difícil de consultar y filtrar desde la UI de administración).
+  3. *Change Data Capture (CDC)* o triggers SQL (desacoplados del contexto de usuario/motivo de negocio y más difíciles de probar con EF Core).
+- **Decisión**: Adoptar la **Opción 1** (tabla `AuditLogs` transaccional de solo inserción, inmutable desde la aplicación, con permisos de base de datos que restrinjan `UPDATE` y `DELETE` para la cuenta de la aplicación, y consulta exclusiva para `Administrator`).
+- **Justificación**: Garantiza atomicidad (sin auditoría fantasma ante rollbacks), captura el motivo de negocio y el usuario real autenticado, y permite consultas paginadas rápidas en el panel administrativo.
+- **Consecuencias y limitación técnica**:
+  - *Positivas*: Trazabilidad íntegra, auditable y fácil de probar en `IntegrationTests`.
+  - *Negativas*: Crecimiento progresivo de la tabla `AuditLogs` (requerirá política de retención/archivado en producción).
+  - *Limitación técnica de inmutabilidad*: La inmutabilidad está garantizada a nivel de código de aplicación (sin endpoints ni métodos de modificación/borrado) y mediante permisos de BD restringidos para la cuenta de aplicación; sin embargo, **no es absoluta** frente a un administrador de infraestructura o DBA con privilegios superiores (`sysadmin` o acceso directo al motor SQL Server). Si en el futuro se requiriera inmutabilidad criptográfica ante administradores de infraestructura, debería evaluarse SQL Server Ledger o replicación a almacenamiento WORM externo.

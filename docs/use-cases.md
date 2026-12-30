@@ -1,6 +1,6 @@
 # Especificación de Casos de Uso — AutoDealership
 
-## 1. Diagrama general de casos de uso
+## 1. Diagrama de casos de uso generales
 
 ```mermaid
 flowchart LR
@@ -9,350 +9,371 @@ flowchart LR
     Employee["Employee"]
     Admin["Administrator"]
 
-    subgraph Public["Portal y Catálogo Público"]
-        UC_PUB_01["UC-PUB-01: Consultar catálogo y filtrar vehículos"]
-        UC_PUB_02["UC-PUB-02: Ver detalle de vehículo y galería"]
-        UC_PUB_03["UC-PUB-03: Registrarse como cliente"]
+    subgraph Portal["Portal Público y Cuenta"]
+        UC_CUS_01["UC-CUS-01: Explorar y filtrar catálogo público"]
+        UC_CUS_02["UC-CUS-02: Consultar detalle y galería de vehículo"]
+        UC_CUS_03["UC-CUS-03: Registrarse e iniciar/cerrar sesión"]
+        UC_CUS_04["UC-CUS-04: Administrar perfil propio y contraseña"]
+        UC_CUS_05["UC-CUS-05: Solicitar cotización de vehículo"]
+        UC_CUS_06["UC-CUS-06: Consultar y cancelar mis cotizaciones"]
+        UC_CUS_07["UC-CUS-07: Recuperar contraseña por correo electrónico"]
     end
 
-    subgraph CustomerOps["Operaciones de Customer"]
-        UC_CUS_01["UC-CUS-01: Iniciar y cerrar sesión"]
-        UC_CUS_02["UC-CUS-02: Administrar perfil y contraseña"]
-        UC_CUS_03["UC-CUS-03: Solicitar cotización de vehículo"]
-        UC_CUS_04["UC-CUS-04: Consultar y cancelar mis cotizaciones"]
-    end
-
-    subgraph EmployeeOps["Operaciones de Employee (según permisos)"]
+    subgraph Operations["Panel Administrativo — Operación (según permisos)"]
         UC_EMP_01["UC-EMP-01: Gestionar clientes"]
-        UC_EMP_02["UC-EMP-02: Gestionar inventario de vehículos"]
-        UC_EMP_03["UC-EMP-03: Gestionar galería de imágenes"]
-        UC_EMP_04["UC-EMP-04: Atender y responder cotizaciones"]
-        UC_EMP_05["UC-EMP-05: Registrar venta de vehículo"]
+        UC_EMP_02["UC-EMP-02: Administrar marcas y modelos"]
+        UC_EMP_03["UC-EMP-03: Gestionar unidades físicas de inventario"]
+        UC_EMP_04["UC-EMP-04: Administrar galería de fotografías"]
+        UC_EMP_05["UC-EMP-05: Atender y responder cotizaciones"]
+        UC_EMP_06["UC-EMP-06: Registrar y consultar ventas"]
     end
 
-    subgraph AdminOps["Operaciones de Administrator"]
-        UC_ADM_01["UC-ADM-01: Gestionar empleados y permisos"]
-        UC_ADM_02["UC-ADM-02: Gestionar administradores"]
-        UC_ADM_03["UC-ADM-03: Anular venta registrada"]
-        UC_ADM_04["UC-ADM-04: Consultar dashboard administrativo"]
-        UC_ADM_05["UC-ADM-05: Generar y exportar reportes comerciales"]
+    subgraph Governance["Panel Administrativo — Exclusivo Administrator"]
+        UC_ADM_01["UC-ADM-01: Gestionar empleados"]
+        UC_ADM_02["UC-ADM-02: Administrar permisos granulares"]
+        UC_ADM_03["UC-ADM-03: Gestionar administradores"]
+        UC_ADM_04["UC-ADM-04: Anular venta registrada"]
+        UC_ADM_05["UC-ADM-05: Consultar dashboard administrativo"]
+        UC_ADM_06["UC-ADM-06: Generar y exportar reportes comerciales"]
+        UC_ADM_07["UC-ADM-07: Consultar historial de auditoría"]
     end
 
-    Visitor --> UC_PUB_01
-    Visitor --> UC_PUB_02
-    Visitor --> UC_PUB_03
+    Visitor --> UC_CUS_01
+    Visitor --> UC_CUS_02
+    Visitor --> UC_CUS_03
+    Visitor --> UC_CUS_07
 
-    Customer --> UC_PUB_01
-    Customer --> UC_PUB_02
     Customer --> UC_CUS_01
     Customer --> UC_CUS_02
     Customer --> UC_CUS_03
     Customer --> UC_CUS_04
+    Customer --> UC_CUS_05
+    Customer --> UC_CUS_06
+    Customer --> UC_CUS_07
 
-    Employee --> UC_CUS_01
-    Employee --> UC_CUS_02
+    Employee --> UC_CUS_03
+    Employee --> UC_CUS_04
+    Employee --> UC_CUS_07
     Employee --> UC_EMP_01
     Employee --> UC_EMP_02
     Employee --> UC_EMP_03
     Employee --> UC_EMP_04
     Employee --> UC_EMP_05
+    Employee --> UC_EMP_06
 
-    Admin --> UC_CUS_01
+    Admin --> UC_CUS_03
+    Admin --> UC_CUS_04
+    Admin --> UC_CUS_07
     Admin --> UC_EMP_01
     Admin --> UC_EMP_02
     Admin --> UC_EMP_03
     Admin --> UC_EMP_04
     Admin --> UC_EMP_05
+    Admin --> UC_EMP_06
     Admin --> UC_ADM_01
     Admin --> UC_ADM_02
     Admin --> UC_ADM_03
     Admin --> UC_ADM_04
     Admin --> UC_ADM_05
+    Admin --> UC_ADM_06
+    Admin --> UC_ADM_07
 ```
 
 ---
 
-## 2. Casos de uso de Portal Público y Customer
+## 2. Diagrama de interacciones principales entre actores y sistema
 
-### UC-PUB-01: Consultar catálogo y filtrar vehículos
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    actor E as Employee
+    actor A as Administrator
+    participant SYS as AutoDealership (SPA + API + SQL + Blob)
+
+    C->>SYS: Explora catálogo (Available / Reserved) y abre ficha
+    SYS-->>C: Muestra ficha, galería y registra VehicleVisit
+    C->>SYS: Inicia sesión y solicita cotización sobre unidad Available
+    SYS-->>C: Crea Quotation (Pending)
+
+    E->>SYS: Toma y responde cotización (Quotations.Manage)
+    SYS-->>E: Actualiza Quotation (Quoted / Approved)
+    E->>SYS: Registra venta transaccional (Sales.Create + RowVersion)
+    SYS-->>E: Crea Sale (Completed), marca VehicleUnit = Sold y cierra cotizaciones
+
+    A->>SYS: Consulta Dashboard, Reportes y Auditoría
+    SYS-->>A: Entrega KPIs, rankings y bitácora inmutable
+    opt Anulación excepcional
+        A->>SYS: Anula Sale con motivo obligatorio
+        SYS-->>A: Sale = Cancelled, registra auditoría y restaura inventario si es compatible
+    end
+```
+
+---
+
+## 3. Casos de uso — Customer (y Visitante)
+
+### `UC-CUS-01`: Explorar y filtrar catálogo público
 - **Actor**: Visitante, Customer.
-- **Descripción**: Permite explorar los vehículos disponibles en el concesionario aplicando búsqueda, filtros y ordenamiento paginado.
-- **Precondiciones**: Existen vehículos registrados en estado `Available` o `Reserved`.
+- **Objetivo**: Localizar vehículos de interés aplicando búsqueda, filtros y ordenamiento paginado.
+- **Precondiciones**: Existen unidades en inventario con estado `Available` o `Reserved`.
 - **Flujo principal**:
-  1. El actor accede a la sección de catálogo en el portal.
-  2. El sistema carga la primera página de vehículos con su imagen principal, datos resumidos y etiqueta visual `"Reservado"` cuando corresponda.
-  3. El actor aplica filtros (marca, modelo, año, rango de precio, transmisión, combustible) y/o criterio de ordenamiento.
-  4. El sistema consulta la API con los parámetros de filtro y paginación.
-  5. El sistema muestra los resultados coincidentes y el total de registros.
-- **Flujos alternativos**:
-  - **FA-1 (Sin resultados)**: Si ningún vehículo coincide con los filtros, el sistema muestra un estado vacío y la opción para limpiar filtros.
-  - **FA-2 (Parámetros inválidos)**: Si el rango de precios o página es inválido, la API devuelve `400 Bad Request` y el frontend muestra el mensaje correspondiente.
-- **Resultado esperado**: El actor visualiza una lista paginada y precisa de vehículos disponibles que cumplen sus criterios.
+  1. El actor ingresa al portal público y accede al catálogo.
+  2. El sistema consulta la primera página de vehículos con imagen principal, precio, especificaciones resumidas y etiqueta `"Reservado"` para las unidades `Reserved`.
+  3. El actor aplica filtros (marca, modelo, categoría, año, rango de precio, transmisión, combustible) y ordenamiento.
+  4. El sistema devuelve el conjunto paginado actualizado.
+- **Alternativas y excepciones**:
+  - **A1**: Sin coincidencias → muestra estado vacío y botón para limpiar filtros.
+  - **E1**: Rango de precios o página inválida → `400 Bad Request` (`ProblemDetails`).
+- **Postcondiciones**: El actor visualiza únicamente vehículos `Available` y `Reserved` (nunca `Sold` ni `Inactive`).
 
----
-
-### UC-PUB-02: Ver detalle de vehículo y galería
+### `UC-CUS-02`: Consultar detalle y galería de vehículo
 - **Actor**: Visitante, Customer.
-- **Descripción**: Permite consultar la ficha técnica completa de un vehículo y recorrer su galería de imágenes, registrando la visita con fines analíticos.
-- **Precondiciones**: El vehículo existe y está disponible para consulta pública.
+- **Objetivo**: Revisar especificaciones técnicas completas y fotografías de una unidad física.
+- **Precondiciones**: La unidad existe y está en estado `Available` o `Reserved`.
 - **Flujo principal**:
-  1. El actor selecciona un vehículo desde el catálogo o inicio.
-  2. El sistema solicita el detalle completo del vehículo y los metadatos/URLs de sus imágenes ordenadas.
-  3. Si el vehículo está en estado `Reserved`, el sistema muestra la etiqueta `"Reservado"` y deshabilita la opción de solicitar cotización.
-  4. El sistema registra de forma asíncrona/controlada la visita (`Vehicle Visit`) aplicando deduplicación por sesión.
-  5. El sistema presenta especificaciones técnicas, precio, estado y galería interactiva.
-- **Flujos alternativos**:
-  - **FA-1 (Vehículo inexistente o no público)**: Si el ID no existe o el vehículo está `Inactive`/`Sold`, la API responde `404 Not Found` y se redirige a una vista informativa.
-  - **FA-2 (Sin imágenes cargadas)**: El sistema muestra una imagen de marcador de posición estándar.
-- **Resultado esperado**: El actor consulta toda la información técnica/visual del vehículo y queda registrada su visita para analítica.
+  1. El actor selecciona un vehículo del catálogo.
+  2. El sistema carga la ficha técnica y las fotografías ordenadas desde Azure Blob Storage.
+  3. El sistema registra una visita (`VehicleVisit`) aplicando deduplicación por sesión.
+  4. Si la unidad está `Available`, habilita la acción "Solicitar cotización"; si está `Reserved`, muestra etiqueta `"Reservado"` y deshabilita cotización.
+- **Alternativas y excepciones**:
+  - **E1**: Unidad inexistente, `Sold` o `Inactive` → `404 Not Found`.
+  - **A1**: Sin fotografías → muestra imagen de marcador de posición.
+- **Postcondiciones**: Visita registrada para analítica sin duplicación artificial.
 
----
-
-### UC-PUB-03: Registrarse como cliente
-- **Actor**: Visitante.
-- **Descripción**: Permite crear una cuenta de usuario con rol `Customer` y su perfil inicial de cliente.
-- **Precondiciones**: El visitante no posee una cuenta registrada con el mismo correo electrónico.
+### `UC-CUS-03`: Registrarse e iniciar/cerrar sesión
+- **Actor**: Visitante, Customer, Employee, Administrator.
+- **Objetivo**: Crear cuenta de cliente, autenticarse de forma segura y revocar la sesión al salir.
+- **Precondiciones**: Para registro, el correo no debe existir; para login, la cuenta debe estar activa y no bloqueada.
 - **Flujo principal**:
-  1. El visitante accede al formulario de registro.
-  2. Ingresa nombre, apellidos, correo electrónico, teléfono y contraseña cumpliendo la política de complejidad.
-  3. El sistema valida los datos en frontend y backend (FluentValidation).
-  4. Dentro de una transacción, el backend crea el `ApplicationUser` en Identity (contraseña hasheada), asigna el rol `Customer` y crea el registro `Customer` enlazado por `UserId`.
-  5. El sistema emite la sesión inicial (o confirma el registro) y redirige al portal autenticado.
-- **Flujos alternativos**:
-  - **FA-1 (Correo duplicado)**: El backend devuelve `409 Conflict` indicando que el correo ya está registrado.
-  - **FA-2 (Contraseña débil)**: El backend devuelve `400 Bad Request` con las reglas incumplidas.
-- **Resultado esperado**: Se crea una cuenta segura de `Customer` lista para operar en el portal.
+  1. En registro, el visitante envía datos personales y contraseña → el backend crea usuario Identity con rol `Customer` y perfil `Customer` en transacción.
+  2. En inicio de sesión, el usuario envía credenciales → el backend valida y entrega JWT en memoria + Refresh Token en cookie `HttpOnly` + cookie CSRF firmada.
+  3. Al recargar la página, la SPA realiza *silent refresh* contra `/api/auth/refresh`.
+  4. En cierre de sesión, se revoca el Refresh Token en BD y se limpian cookies.
+- **Alternativas y excepciones**:
+  - **E1**: Correo duplicado en registro → `409 Conflict`.
+  - **E2**: Credenciales inválidas → `401 Unauthorized` e incremento de contador de *lockout*.
+  - **E3**: Reutilización de Refresh Token revocado → revocación total de la familia de sesión y `401 Unauthorized`.
+- **Postcondiciones**: Sesión autenticada con tokens seguros o completamente revocada tras logout.
 
----
-
-### UC-CUS-01: Iniciar y cerrar sesión
+### `UC-CUS-04`: Administrar perfil propio y contraseña
 - **Actor**: Customer, Employee, Administrator.
-- **Descripción**: Permite autenticarse para obtener acceso según rol/permisos y cerrar sesión revocando los tokens activos.
-- **Precondiciones**: El usuario cuenta con una cuenta registrada y activa (`IsActive = true`).
+- **Objetivo**: Mantener actualizados los datos personales propios y la contraseña.
+- **Precondiciones**: Usuario autenticado.
 - **Flujo principal**:
-  1. El actor ingresa correo electrónico y contraseña en la vista de inicio de sesión.
-  2. El backend valida credenciales mediante ASP.NET Core Identity y verifica que la cuenta esté activa y no bloqueada.
-  3. El backend genera un `Access Token` JWT (con rol y permisos) y un `Refresh Token` persistido en BD y enviado en cookie `HttpOnly`.
-  4. El frontend almacena el contexto de sesión en memoria y redirige según el rol del usuario.
-  5. Al cerrar sesión, el frontend invoca el endpoint de logout, el backend revoca el `Refresh Token` y limpia la cookie.
-- **Flujos alternativos**:
-  - **FA-1 (Credenciales inválidas)**: El backend responde `401 Unauthorized` con mensaje genérico (sin revelar si el correo existe) e incrementa el contador de intentos fallidos.
-  - **FA-2 (Cuenta bloqueada o inactiva)**: El backend responde `403 Forbidden` o `423 Locked` indicando que no es posible iniciar sesión.
-  - **FA-3 (Expiración de Access Token)**: El cliente solicita automáticamente renovación mediante el endpoint de refresh antes de reintentar la petición.
-- **Resultado esperado**: Sesión autenticada segura durante el uso y completamente revocada al cerrar sesión.
+  1. El actor accede a su perfil y visualiza sus datos actuales.
+  2. Edita campos permitidos o solicita cambio de contraseña ingresando la contraseña actual y la nueva.
+  3. El backend valida y guarda los cambios.
+- **Alternativas y excepciones**:
+  - **E1**: Contraseña actual incorrecta → `400 Bad Request`.
+  - **E2**: Validación de campos fallida → `400 Bad Request` con detalle por campo.
+- **Postcondiciones**: Perfil o hash de contraseña actualizados sin modificar roles ni permisos.
 
----
-
-### UC-CUS-02: Administrar perfil y contraseña
-- **Actor**: Customer, Employee, Administrator.
-- **Descripción**: Permite consultar y actualizar datos personales propios y cambiar la contraseña de acceso.
-- **Precondiciones**: El usuario está autenticado.
-- **Flujo principal**:
-  1. El actor accede a "Mi Perfil".
-  2. El sistema carga sus datos actuales.
-  3. El actor modifica campos permitidos (nombre, apellidos, teléfono, dirección) y guarda los cambios.
-  4. El backend valida el DTO y actualiza los datos del perfil asociado al usuario autenticado.
-  5. Para cambio de contraseña, el actor ingresa contraseña actual y nueva contraseña; Identity valida y actualiza el hash.
-- **Flujos alternativos**:
-  - **FA-1 (Contraseña actual incorrecta)**: El backend devuelve `400 Bad Request` y no modifica la contraseña.
-  - **FA-2 (Error de validación)**: Se muestran los errores específicos por campo.
-- **Resultado esperado**: Los datos de perfil o contraseña quedan actualizados de forma consistente y segura.
-
----
-
-### UC-CUS-03: Solicitar cotización de vehículo
+### `UC-CUS-05`: Solicitar cotización de vehículo
 - **Actor**: Customer.
-- **Descripción**: Permite a un cliente autenticado solicitar una cotización formal para un vehículo disponible.
-- **Precondiciones**: El usuario está autenticado con rol `Customer`; el vehículo existe y está en estado `Available`.
+- **Objetivo**: Registrar una solicitud formal de cotización para un vehículo disponible.
+- **Precondiciones**: Usuario autenticado como `Customer`; vehículo en estado `Available`; sin cotización activa previa del mismo cliente para esa unidad.
 - **Flujo principal**:
-  1. Desde la ficha del vehículo, el cliente selecciona "Solicitar cotización".
-  2. Completa los datos opcionales de la solicitud (tipo de pago deseado: contado/financiamiento, notas o preguntas).
-  3. El backend verifica que el vehículo siga `Available` y que el cliente no tenga ya una cotización activa para esa misma unidad.
-  4. El backend registra la cotización en estado `Pending` con fecha de creación y snapshot del precio de lista vigente.
-  5. El sistema muestra la confirmación con el número de referencia de la cotización.
-- **Flujos alternativos**:
-  - **FA-1 (Usuario no autenticado)**: El portal redirige al inicio de sesión conservando la ruta del vehículo para continuar tras autenticarse.
-  - **FA-2 (Vehículo ya no disponible)**: El backend responde `409 Conflict` indicando que el vehículo dejó de estar disponible.
-  - **FA-3 (Cotización duplicada activa)**: El backend responde `409 Conflict` y el frontend ofrece ver la cotización existente.
-- **Resultado esperado**: Se crea una solicitud de cotización en estado `Pending` visible para el cliente y el equipo de ventas.
+  1. Desde la ficha del vehículo, el cliente hace clic en "Solicitar cotización".
+  2. Ingresa preferencia de pago y comentarios.
+  3. El backend valida estado `Available` y unicidad activa, creando la `Quotation` en estado `Pending`.
+- **Alternativas y excepciones**:
+  - **A1**: Usuario no autenticado → redirige a login conservando retorno a la ficha.
+  - **E1**: Vehículo cambió a `Reserved`/`Sold`/`Inactive` → `409 Conflict`.
+  - **E2**: Cliente ya tiene cotización activa para esa unidad → `409 Conflict`.
+- **Postcondiciones**: Cotización `Pending` creada y visible para el cliente y el equipo comercial.
 
----
-
-### UC-CUS-04: Consultar y cancelar mis cotizaciones
+### `UC-CUS-06`: Consultar y cancelar mis cotizaciones
 - **Actor**: Customer.
-- **Descripción**: Permite al cliente revisar el estado de sus cotizaciones solicitadas y cancelar aquellas que aún estén abiertas.
-- **Precondiciones**: El usuario está autenticado como `Customer`.
+- **Objetivo**: Dar seguimiento a sus cotizaciones (con precios en `CRC` y vigencia de 15 días presentada en `America/Costa_Rica`) y cancelar solicitudes aún abiertas.
+- **Precondiciones**: Usuario autenticado como `Customer`.
 - **Flujo principal**:
-  1. El cliente accede a "Mis Cotizaciones".
-  2. El sistema lista únicamente las cotizaciones pertenecientes al cliente autenticado, mostrando vehículo, estado, precio cotizado y fecha de vigencia.
-  3. Si selecciona una cotización en estado `Pending`, `InReview` o `Quoted`, puede elegir "Cancelar solicitud".
-  4. El backend verifica propiedad y transición válida de estado, cambiando la cotización a `Cancelled`.
-- **Flujos alternativos**:
-  - **FA-1 (Cotización ya convertida en venta o cerrada)**: La opción de cancelación no está permitida; si se intenta vía API, devuelve `409 Conflict`.
-- **Resultado esperado**: El cliente mantiene visibilidad actualizada de sus solicitudes y puede desistir de cotizaciones abiertas.
+  1. El cliente abre "Mis Cotizaciones".
+  2. El sistema lista exclusivamente las cotizaciones del cliente autenticado, evaluando vigencia en tiempo real (`ValidUntilUtc < UtcNow` → `Expired`).
+  3. Si elige cancelar una cotización abierta y vigente (`Pending`, `InReview`, `Quoted`), el backend valida propiedad y cambia el estado a `Cancelled`.
+- **Alternativas y excepciones**:
+  - **E1**: Intento de ver/cancelar cotización ajena → `403 Forbidden` / `404 Not Found`.
+  - **E2**: Cotización ya cerrada, expirada o convertida en venta → `409 Conflict`.
+- **Postcondiciones**: Historial propio consultado o cotización abierta cancelada.
+
+### `UC-CUS-07`: Recuperar contraseña por correo electrónico
+- **Actor**: Visitante (usuario no autenticado), Customer, Employee, Administrator.
+- **Objetivo**: Restablecer una contraseña olvidada mediante un token temporal enviado por correo electrónico sin revelar cuentas registradas.
+- **Precondiciones**: Servicio SMTP disponible (Mailpit en desarrollo local; SMTP configurado en producción).
+- **Flujo principal**:
+  1. El usuario accede a "¿Olvidaste tu contraseña?" e ingresa su correo electrónico.
+  2. El backend aplica *rate limiting*, genera un token seguro con expiración (ASP.NET Core Identity) si la cuenta existe y está activa, y envía el correo con el enlace de recuperación sin registrar el token en logs.
+  3. El backend devuelve siempre una respuesta genérica exitosa sin confirmar si el correo existe.
+  4. El usuario abre el enlace, ingresa la nueva contraseña y confirma.
+  5. El backend valida el token y la política de contraseña, actualiza el hash, invalida el token usado y revoca todas las sesiones (`RefreshTokens`) activas del usuario.
+- **Alternativas y excepciones**:
+  - **E1**: Token inválido, ya usado o expirado → `400 Bad Request`.
+  - **E2**: Exceso de solicitudes desde un mismo origen/correo → `429 Too Many Requests`.
+- **Postcondiciones**: Contraseña restablecida, token invalidado y sesiones previas revocadas.
 
 ---
 
-## 3. Casos de uso de Employee
+## 4. Casos de uso — Employee (según permisos granulares)
 
-### UC-EMP-01: Gestionar clientes
-- **Actor**: Employee (con `Customers.View` / `Customers.Manage`), Administrator.
-- **Descripción**: Permite consultar el directorio de clientes, ver su historial comercial y registrar o actualizar datos de clientes.
-- **Precondiciones**: El actor está autenticado y cuenta con el permiso correspondiente.
+### `UC-EMP-01`: Gestionar clientes
+- **Actor**: Employee (`Customers.View`, `Customers.Manage`), Administrator.
+- **Objetivo**: Consultar directorio, ver historial comercial y registrar o actualizar clientes.
+- **Precondiciones**: Actor autenticado con el permiso requerido.
 - **Flujo principal**:
-  1. El actor accede al módulo de Clientes.
-  2. Busca clientes por nombre, correo o teléfono y selecciona uno para ver su ficha (datos, cotizaciones, compras).
-  3. Para alta o edición, completa el formulario de cliente y confirma.
-  4. El backend valida unicidad de correo y formato de campos, guardando los cambios en `Customers` (y cuenta asociada si aplica).
-- **Flujos alternativos**:
-  - **FA-1 (Sin permiso suficiente)**: El backend devuelve `403 Forbidden`.
-  - **FA-2 (Correo duplicado)**: El backend devuelve `409 Conflict`.
-- **Resultado esperado**: Directorio de clientes actualizado con integridad referencial preservada.
+  1. El actor busca clientes en el directorio paginado y consulta su ficha (datos, cotizaciones y compras).
+  2. Crea un cliente presencial o actualiza datos de contacto.
+  3. El backend valida unicidad de correo y persiste cambios.
+- **Alternativas y excepciones**:
+  - **E1**: Sin permiso → `403 Forbidden`.
+  - **E2**: Correo duplicado → `409 Conflict`.
+- **Postcondiciones**: Registro de cliente actualizado sin borrado físico de historiales.
+
+### `UC-EMP-02`: Administrar marcas y modelos
+- **Actor**: Employee (`Inventory.Manage`), Administrator.
+- **Objetivo**: Mantener catálogos normalizados de `Brand` y `VehicleModel`.
+- **Precondiciones**: Permiso `Inventory.Manage` o rol `Administrator`.
+- **Flujo principal**:
+  1. El actor crea o edita marcas (`Brand`) y modelos (`VehicleModel`) asociados a una marca.
+  2. El backend valida unicidad y persiste.
+- **Alternativas y excepciones**:
+  - **E1**: Nombre duplicado → `409 Conflict`.
+  - **E2**: Intento de eliminar marca/modelo con unidades asociadas → `409 Conflict`.
+- **Postcondiciones**: Catálogo maestro consistente para dar de alta unidades físicas.
+
+### `UC-EMP-03`: Gestionar unidades físicas de inventario (y reserva manual)
+- **Actor**: Employee (`Inventory.View`, `Inventory.Manage`), Administrator.
+- **Objetivo**: Registrar, editar y cambiar manualmente el estado operativo de unidades físicas (`VehicleUnit`), incluyendo la publicación a `Available` (tras verificar ≥ 3 fotografías confirmadas) y la reserva manual (`Available → Reserved`).
+- **Precondiciones**: Permiso correspondiente; `VehicleModel` existente.
+- **Flujo principal**:
+  1. El actor registra una nueva `VehicleUnit` en estado inicial `Inactive` con `VIN` único, kilometraje, precio en `CRC` (precisión decimal) y especificaciones.
+  2. Para pasar de `Inactive` a `Available`, el backend verifica que existan al menos 3 fotografías válidas cargadas en Azure Blob Storage y confirmadas en SQL Server.
+  3. Para reservar una unidad (`Available → Reserved`), el actor autorizado ejecuta el cambio de estado manualmente enviando `RowVersion`.
+  4. El backend valida reglas, persiste el cambio y registra auditoría en `AuditLogs` dentro de la misma transacción.
+- **Alternativas y excepciones**:
+  - **E1**: `VIN` duplicado → `409 Conflict`.
+  - **E2**: Intento de publicar como `Available` con menos de 3 fotografías confirmadas en BD → `409 Conflict`.
+  - **E3**: Conflicto de `RowVersion` → `409 Conflict` solicitando recargar.
+  - **E4**: Intento de modificar unidad `Sold` o fijar `Sold` manualmente → `409 Conflict`.
+- **Postcondiciones**: Inventario actualizado con concurrencia protegida y trazabilidad en `AuditLogs`.
+
+### `UC-EMP-04`: Administrar galería de fotografías
+- **Actor**: Employee (`VehicleImages.Manage`), Administrator.
+- **Objetivo**: Cargar, ordenar, elegir imagen principal y eliminar fotografías de una `VehicleUnit`.
+- **Precondiciones**: Permiso `VehicleImages.Manage` o `Administrator`; unidad existente.
+- **Flujo principal**:
+  1. El actor sube una o varias fotografías (el vehículo admite al menos 3 fotografías).
+  2. El backend valida tipo, firma binaria y tamaño, sube el archivo a Azure Blob Storage y guarda metadatos en SQL Server.
+  3. El actor define imagen principal (`IsPrimary`), reordena o elimina fotografías.
+- **Alternativas y excepciones**:
+  - **E1**: Archivo inválido o excede tamaño → `400 Bad Request`.
+  - **E2**: Error en SQL Server tras subir a Blob → compensación borrando el blob para evitar archivos huérfanos.
+- **Postcondiciones**: Imágenes almacenadas en Blob Storage y metadatos sincronizados en SQL Server.
+
+### `UC-EMP-05`: Atender y responder cotizaciones
+- **Actor**: Employee (`Quotations.View`, `Quotations.Manage`), Administrator.
+- **Objetivo**: Gestionar solicitudes de cotización desde revisión hasta respuesta comercial.
+- **Precondiciones**: Permiso correspondiente; cotización existente.
+- **Flujo principal**:
+  1. El actor filtra la bandeja de cotizaciones pendientes y asigna una a su cargo (`InReview`).
+  2. Registra precio ofertado, descuento, notas y vigencia (`ValidUntilUtc`), pasando a `Quoted`.
+  3. Registra aprobación (`Approved`) o rechazo (`Rejected`) según respuesta comercial.
+- **Alternativas y excepciones**:
+  - **E1**: Vehículo vendido antes de responder → cotización bloqueada/cancelada (`409 Conflict`).
+  - **E2**: Conflicto de `RowVersion` o transición inválida → `409 Conflict`.
+- **Postcondiciones**: Cotización actualizada con trazabilidad de empleado responsable.
+
+### `UC-EMP-06`: Registrar y consultar ventas
+- **Actor**: Employee (`Sales.View`, `Sales.Create`), Administrator.
+- **Objetivo**: Formalizar la venta de un vehículo de forma atómica y consultar comprobantes.
+- **Precondiciones**: Permiso `Sales.Create` (para registrar); cliente existente; unidad en estado `Available` o `Reserved`.
+- **Flujo principal**:
+  1. El actor selecciona cliente, unidad (y cotización aprobada opcional), precio final, descuento y método de pago.
+  2. El backend ejecuta transacción atómica mediante la estrategia de ejecución de EF Core: valida `RowVersion` y estado, crea `Sale` (`Completed`), cambia unidad a `Sold`, marca cotización origen como `ConvertedToSale`, cancela demás cotizaciones abiertas de esa unidad y registra auditoría.
+- **Alternativas y excepciones**:
+  - **E1**: Venta simultánea por otro empleado / conflicto `RowVersion` → `Rollback` y `409 Conflict`.
+  - **E2**: Cotización expirada o vehículo ya vendido → `409 Conflict`.
+- **Postcondiciones**: Venta registrada, vehículo marcado como `Sold` e inventario protegido.
 
 ---
 
-### UC-EMP-02: Gestionar inventario de vehículos
-- **Actor**: Employee (con `Inventory.View` / `Inventory.Manage`), Administrator.
-- **Descripción**: Permite administrar catálogos maestros y crear, editar o cambiar el estado operativo de unidades físicas en inventario.
-- **Precondiciones**: El actor está autenticado y posee `Inventory.Manage` (para escritura).
-- **Flujo principal**:
-  1. El actor accede al módulo de Inventario.
-  2. Selecciona registrar una nueva unidad (o editar una existente no vendida).
-  3. Ingresa o actualiza marca, modelo, categoría, año, VIN, color, kilometraje, transmisión, combustible, condición y precio de lista.
-  4. El backend valida reglas de negocio (VIN único, precio > 0, concurrencia `RowVersion`) y persiste la unidad.
-  5. El actor puede alternar estado entre `Available`, `Reserved` e `Inactive`.
-- **Flujos alternativos**:
-  - **FA-1 (VIN duplicado)**: El backend devuelve `409 Conflict`.
-  - **FA-2 (Conflicto de concurrencia)**: Si otro usuario editó la unidad simultáneamente, el backend responde `409 Conflict` solicitando recargar los datos.
-  - **FA-3 (Intento de editar vehículo vendido)**: El backend rechaza la modificación (`409 Conflict`).
-- **Resultado esperado**: El inventario refleja fielmente las unidades físicas disponibles y sus atributos.
+## 5. Casos de uso — Administrator (exclusivos)
 
----
-
-### UC-EMP-03: Gestionar galería de imágenes
-- **Actor**: Employee (con `VehicleImages.Manage`), Administrator.
-- **Descripción**: Permite subir imágenes de un vehículo a Azure Blob Storage, definir la imagen principal, reordenar y eliminar imágenes.
-- **Precondiciones**: El vehículo existe y el actor posee `VehicleImages.Manage`.
-- **Flujo principal**:
-  1. Desde la gestión de un vehículo, el actor selecciona una o más imágenes para cargar.
-  2. El backend valida tipo MIME, firma binaria, tamaño máximo y límite de imágenes por vehículo.
-  3. El backend sube el archivo a Azure Blob Storage con un nombre único (`BlobName`).
-  4. El backend guarda los metadatos en SQL Server (`VehicleImages`).
-  5. El actor puede marcar una imagen como principal (`IsPrimary = true`), actualizar `SortOrder` o eliminarla (borrando el blob y el registro en BD).
-- **Flujos alternativos**:
-  - **FA-1 (Archivo no válido o excede tamaño)**: El backend rechaza el archivo (`400 Bad Request`) antes de tocar Azure Blob Storage.
-  - **FA-2 (Fallo al guardar metadatos en SQL Server)**: El backend ejecuta una compensación eliminando el blob recién subido para evitar archivos huérfanos.
-- **Resultado esperado**: Imágenes almacenadas en Azure Blob Storage y sincronizadas con sus metadatos en SQL Server.
-
----
-
-### UC-EMP-04: Atender y responder cotizaciones
-- **Actor**: Employee (con `Quotations.View` / `Quotations.Manage`), Administrator.
-- **Descripción**: Permite tomar una cotización pendiente, evaluarla y emitir una respuesta comercial con precio, descuento y vigencia.
-- **Precondiciones**: El actor posee `Quotations.Manage` y existe una cotización en estado `Pending` o `InReview`.
-- **Flujo principal**:
-  1. El actor abre la bandeja de cotizaciones y filtra las pendientes.
-  2. Toma/asigna una cotización (transición a `InReview`).
-  3. Registra el precio ofertado, descuento (si aplica), notas comerciales y fecha de vencimiento (`ValidUntilUtc`).
-  4. El backend valida el monto y transición de estado, actualizando la cotización a `Quoted` (o `Approved` / `Rejected` según avance comercial).
-- **Flujos alternativos**:
-  - **FA-1 (Vehículo vendido antes de responder)**: El sistema impide aprobar/cotizar y marca la cotización como `Cancelled`/`Expired`.
-  - **FA-2 (Transición de estado inválida)**: El backend responde `409 Conflict`.
-- **Resultado esperado**: La cotización queda formalmente atendida y visible para el cliente con su oferta y vigencia.
-
----
-
-### UC-EMP-05: Registrar venta de vehículo
-- **Actor**: Employee (con `Sales.Create`), Administrator.
-- **Descripción**: Formaliza la venta de un vehículo de forma atómica, actualizando inventario y cotizaciones relacionadas.
-- **Precondiciones**: El actor posee `Sales.Create`; el cliente existe; el vehículo está en estado `Available` o `Reserved`.
-- **Flujo principal**:
-  1. El actor inicia el registro de venta desde una cotización aprobada o seleccionando cliente y vehículo disponible.
-  2. Ingresa precio final, descuento aplicado, método de pago y observaciones.
-  3. El backend inicia una transacción explícita en SQL Server:
-     - Verifica estado del vehículo y `RowVersion`.
-     - Crea el registro `Sale` con folio único y estado `Completed`.
-     - Cambia el vehículo a `Sold`.
-     - Si hay cotización origen, la cambia a `ConvertedToSale`.
-     - Cancela las demás cotizaciones abiertas sobre esa misma unidad.
-  4. Confirma la transacción (`Commit`) y devuelve el comprobante de venta.
-- **Flujos alternativos**:
-  - **FA-1 (Conflicto de concurrencia / vehículo ya vendido)**: La transacción hace `Rollback` y la API devuelve `409 Conflict`.
-  - **FA-2 (Cotización expirada o no coincide con vehículo/cliente)**: El backend rechaza la operación (`400 Bad Request` o `409 Conflict`).
-- **Resultado esperado**: Venta registrada de forma atómica, vehículo marcado como `Sold` y consistencia total en cotizaciones.
-
----
-
-## 4. Casos de uso de Administrator
-
-### UC-ADM-01: Gestionar empleados y permisos
+### `UC-ADM-01`: Gestionar empleados
 - **Actor**: Administrator.
-- **Descripción**: Permite dar de alta empleados, editar su información laboral, activar/desactivar cuentas y configurar sus permisos granulares.
-- **Precondiciones**: El actor está autenticado con rol `Administrator`.
+- **Objetivo**: Dar de alta, editar y desactivar/reactivar empleados del concesionario.
+- **Precondiciones**: Actor autenticado con rol `Administrator`.
 - **Flujo principal**:
-  1. El administrador accede al módulo de Empleados.
-  2. Crea un nuevo empleado (datos personales, correo, cargo, código de empleado y permisos iniciales) o selecciona uno existente.
-  3. El backend crea/actualiza la cuenta en Identity (rol `Employee`), el perfil en `Employees` y los *claims* de permisos autorizados dentro de una transacción.
-  4. Si desactiva al empleado, el backend revoca inmediatamente sus *Refresh Tokens*.
-- **Flujos alternativos**:
-  - **FA-1 (Permiso desconocido)**: El backend valida contra el catálogo oficial de permisos y rechaza valores inválidos (`400 Bad Request`).
-  - **FA-2 (Correo o código de empleado duplicado)**: Devuelve `409 Conflict`.
-- **Resultado esperado**: Empleados correctamente aprovisionados y con principio de mínimo privilegio aplicado.
+  1. El administrador crea cuenta `Employee` + perfil laboral + permisos iniciales, o edita datos existentes.
+  2. Al desactivar un empleado, el backend revoca inmediatamente todos sus Refresh Tokens y registra auditoría.
+- **Alternativas y excepciones**:
+  - **E1**: Actor no administrador → `403 Forbidden`.
+  - **E2**: Correo o código de empleado duplicado → `409 Conflict`.
+- **Postcondiciones**: Ciclo de vida laboral gestionado con seguridad y trazabilidad.
 
----
-
-### UC-ADM-02: Gestionar administradores
+### `UC-ADM-02`: Administrar permisos granulares
 - **Actor**: Administrator.
-- **Descripción**: Permite crear y administrar cuentas con rol `Administrator` protegiendo la continuidad administrativa del sistema.
-- **Precondiciones**: El actor está autenticado con rol `Administrator`.
+- **Objetivo**: Asignar o revocar los 9 permisos operativos a cada empleado.
+- **Precondiciones**: Rol `Administrator`; empleado existente.
 - **Flujo principal**:
-  1. El administrador accede a la sección de Administradores.
-  2. Crea una nueva cuenta de administrador o actualiza el estado de una cuenta existente.
-  3. El backend verifica que la operación no deje al sistema sin administradores activos ni desactive la propia sesión actual.
-  4. Persiste el cambio y registra auditoría.
-- **Flujos alternativos**:
-  - **FA-1 (Intento de desactivar al último administrador o a sí mismo)**: El backend bloquea la operación con `409 Conflict`.
-- **Resultado esperado**: Control seguro sobre cuentas privilegiadas sin riesgo de bloqueo del sistema.
+  1. El administrador consulta el catálogo de 9 permisos y selecciona los permitidos para un empleado.
+  2. El backend valida los códigos, actualiza *claims* en Identity y registra auditoría.
+- **Alternativas y excepciones**:
+  - **E1**: Intento de asignar permiso desconocido o exclusivo de administrador → `400 Bad Request`.
+- **Postcondiciones**: Permisos aplicados por políticas de autorización en backend.
 
----
-
-### UC-ADM-03: Anular venta registrada
+### `UC-ADM-03`: Gestionar administradores
 - **Actor**: Administrator.
-- **Descripción**: Permite anular una venta completada ante devolución o error operativo grave, conservando el historial y restaurando el estado del vehículo.
-- **Precondiciones**: El actor es `Administrator` y la venta existe en estado `Completed`.
+- **Objetivo**: Crear y administrar cuentas con rol `Administrator` sin riesgo de dejar el sistema sin administrador.
+- **Precondiciones**: Rol `Administrator`.
 - **Flujo principal**:
-  1. El administrador selecciona la venta y solicita su anulación indicando motivo obligatorio y nuevo estado del vehículo (`Available` o `Inactive`).
-  2. Dentro de una transacción, el backend marca la venta como `Cancelled`, registra motivo, usuario y fecha de anulación, y actualiza el estado del vehículo.
-- **Flujos alternativos**:
-  - **FA-1 (Venta ya anulada)**: El backend responde `409 Conflict`.
-- **Resultado esperado**: Trazabilidad financiera preservada sin borrado físico y estado de inventario corregido.
+  1. El administrador lista cuentas `Administrator`, crea una nueva o cambia el estado de otra cuenta.
+  2. El backend valida que permanezca al menos un administrador activo y que no sea autodesactivación.
+- **Alternativas y excepciones**:
+  - **E1**: Intento de desactivar al último administrador o a sí mismo → `409 Conflict`.
+- **Postcondiciones**: Continuidad administrativa garantizada y auditada.
 
----
+### `UC-ADM-04`: Anular venta registrada
+- **Actor**: Administrator (exclusivo).
+- **Objetivo**: Anular de manera controlada y auditada una venta `Completed`, sin eliminación física.
+- **Precondiciones**: Rol `Administrator`; venta en estado `Completed`; motivo obligatorio.
+- **Flujo principal**:
+  1. El administrador ingresa el motivo obligatorio y el estado destino del inventario (`Available` o `Inactive`).
+  2. En transacción atómica, el backend verifica que no haya sido anulada previamente, marca `Sale = Cancelled` con fecha UTC y administrador responsable, comprueba que no exista operación incompatible en inventario, actualiza la `VehicleUnit` y registra auditoría.
+- **Alternativas y excepciones**:
+  - **E1**: Actor es `Employee` → `403 Forbidden`.
+  - **E2**: Venta ya anulada o motivo vacío → `409 Conflict` / `400 Bad Request`.
+  - **E3**: Operación incompatible detectada sobre la unidad → `Rollback` y `409 Conflict`.
+- **Postcondiciones**: Registro financiero original preservado, historial auditado e inventario restaurado de forma segura.
 
-### UC-ADM-04: Consultar dashboard administrativo
+### `UC-ADM-05`: Consultar dashboard administrativo
 - **Actor**: Administrator.
-- **Descripción**: Visualizar indicadores clave y gráficos comerciales interactivos del concesionario.
-- **Precondiciones**: El actor está autenticado con rol `Administrator`.
+- **Objetivo**: Visualizar indicadores comerciales y gráficos interactivos del negocio.
+- **Precondiciones**: Rol `Administrator`.
 - **Flujo principal**:
-  1. El administrador accede al Dashboard.
-  2. Selecciona un rango de fechas (por defecto, mes/trimestre actual).
-  3. El backend ejecuta consultas agregadas de solo lectura sobre ventas, cotizaciones, inventario y visitas de vehículos.
-  4. El frontend renderiza tarjetas KPI y gráficos con Recharts (tendencia de ventas, conversión, top vehículos visitados, desempeño por vendedor).
-- **Flujos alternativos**:
-  - **FA-1 (Sin datos en el período)**: Los KPIs muestran `0` y los gráficos muestran estado vacío limpio.
-- **Resultado esperado**: Visión ejecutiva precisa del rendimiento comercial para toma de decisiones.
+  1. El administrador accede al dashboard y selecciona rango de fechas.
+  2. El backend devuelve métricas agregadas (ventas e ingresos diarios/mensuales/anuales, cotizaciones pendientes, tasa de conversión, estado del inventario, vehículos más visitados y más vendidos).
+  3. El frontend renderiza tarjetas KPI y gráficos con Recharts.
+- **Alternativas y excepciones**:
+  - **A1**: Sin actividad en el rango → muestra ceros y estados vacíos claros.
+- **Postcondiciones**: Información ejecutiva consistente y separada por tipo de métrica.
 
----
-
-### UC-ADM-05: Generar y exportar reportes comerciales
+### `UC-ADM-06`: Generar y exportar reportes comerciales
 - **Actor**: Administrator.
-- **Descripción**: Consultar reportes detallados por período y exportarlos en formato CSV para análisis externo.
-- **Precondiciones**: El actor está autenticado con rol `Administrator`.
+- **Objetivo**: Consultar reportes detallados por período y exportarlos en CSV seguro.
+- **Precondiciones**: Rol `Administrator`; rango de fechas válido.
 - **Flujo principal**:
-  1. El administrador selecciona el tipo de reporte (Ventas, Embudo de Cotizaciones, Antigüedad de Inventario, Visitas vs. Conversión) y aplica filtros de fecha/marca/vendedor.
-  2. El backend devuelve los resultados paginados en pantalla.
-  3. El administrador selecciona "Exportar CSV".
-  4. El backend genera el archivo CSV sanitizado y lo envía como descarga.
-- **Flujos alternativos**:
-  - **FA-1 (Rango de fechas inválido o demasiado amplio)**: El backend devuelve `400 Bad Request` indicando el rango permitido.
-- **Resultado esperado**: Reportes comerciales consistentes, trazables y seguros para descarga.
+  1. El administrador elige reporte y filtros, visualiza resultados paginados y opcionalmente descarga el CSV.
+  2. El backend sanitiza celdas contra inyección de fórmulas y formatea fechas en `America/Costa_Rica`.
+- **Alternativas y excepciones**:
+  - **E1**: Rango inválido o demasiado amplio → `400 Bad Request`.
+- **Postcondiciones**: Reporte consultado o archivo CSV descargado.
+
+### `UC-ADM-07`: Consultar historial de auditoría
+- **Actor**: Administrator.
+- **Objetivo**: Revisar la bitácora inmutable de operaciones críticas del sistema.
+- **Precondiciones**: Rol `Administrator`.
+- **Flujo principal**:
+  1. El administrador filtra `AuditLogs` por fecha, actor, entidad o tipo de acción.
+  2. El backend retorna registros paginados en modo solo lectura.
+- **Alternativas y excepciones**:
+  - **E1**: Usuario no administrador → `403 Forbidden`.
+- **Postcondiciones**: Trazabilidad revisada sin posibilidad de alterar la bitácora.
